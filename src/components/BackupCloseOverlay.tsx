@@ -22,12 +22,15 @@ export function BackupCloseOverlay() {
       busy.current = true;
       try {
         await flushCanvas();
-        const st = await api.backupStatus();
+        let st = await api.backupStatus();
         if (st.running) {
-          // Um backup (automático ou manual) já está rodando: espera ele terminar.
+          // Um backup (automático ou manual) já está rodando: espera ele terminar. A
+          // verificação pode demorar e fica para depois.
           setPhase("running");
-          while ((await api.backupStatus()).running) await sleep(POLL_MS);
-        } else if (st.needsRecovery || (await api.backupHasChanges())) {
+          if (st.verifying) await api.backupCancel();
+          while ((st = await api.backupStatus()).running) await sleep(POLL_MS);
+        }
+        if (st.needsRecovery || (await api.backupHasChanges())) {
           setProgress(null);
           setPhase("running");
           await api.backupCreate();

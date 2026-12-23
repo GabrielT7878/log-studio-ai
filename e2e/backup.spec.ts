@@ -26,9 +26,9 @@ test.describe("Backup", () => {
     await modal.getByRole("button", { name: "Fazer backup agora" }).click();
     await expect(modal.locator(".st-ok")).toContainText("Backup concluído", { timeout: 30_000 });
 
-    const dir = process.env.LOGSTUDIO_BACKUP_DIR!;
-    const zips = readdirSync(dir).filter((n) => n.startsWith("LogStudio-backup-") && n.endsWith(".zip"));
-    expect(zips.length).toBeGreaterThan(0);
+    const dir = join(process.env.LOGSTUDIO_BACKUP_DIR!, "versoes");
+    const versions = readdirSync(dir).filter((n) => n.startsWith("LogStudio-backup-") && n.endsWith(".json"));
+    expect(versions.length).toBeGreaterThan(0);
     expect(readdirSync(dir).some((n) => n.endsWith(".tmp"))).toBe(false);
 
     // O mais novo fica no topo da lista; restaurar pede confirmação.

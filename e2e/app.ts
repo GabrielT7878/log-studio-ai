@@ -1,7 +1,7 @@
 // Fixture `app`: a página do app (conectada via CDP), com trace e print salvos quando o teste falha.
 // Também traz atalhos para a barra lateral e o canvas.
 import { test as base, chromium, expect, type Page } from "@playwright/test";
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CDP_URL } from "./constants";
 
@@ -93,10 +93,11 @@ export async function setBackupAuto(page: Page, on: boolean) {
   await closeSettings(page);
 }
 
-/** Data de modificação (ms) do backup .zip mais novo da pasta de backups (0 se não houver). */
+/** Data de modificação (ms) do backup mais novo da pasta de backups (0 se não houver). */
 export function newestBackupMs() {
-  const dir = process.env.LOGSTUDIO_BACKUP_DIR!;
+  const dir = join(process.env.LOGSTUDIO_BACKUP_DIR!, "versoes");
+  if (!existsSync(dir)) return 0;
   return readdirSync(dir)
-    .filter((n) => n.startsWith("LogStudio-backup-") && n.endsWith(".zip"))
+    .filter((n) => n.startsWith("LogStudio-backup-") && n.endsWith(".json"))
     .reduce((max, n) => Math.max(max, statSync(join(dir, n)).mtimeMs), 0);
 }

@@ -1,6 +1,7 @@
 mod agent_bridge;
 mod attachments;
 mod backup;
+mod backup_store;
 mod boards;
 mod fetch;
 mod filename;
@@ -97,7 +98,9 @@ fn set_projects_root(app: AppHandle, state: State<'_, AppState>, path: String) -
 
 #[derive(Default)]
 struct BackupState {
+    /// Backup, verificação, exportação ou restauração: um de cada vez.
     running: AtomicBool,
+    verifying: AtomicBool,
     cancel: AtomicBool,
 }
 
@@ -115,7 +118,10 @@ struct BackupStatus {
     dir: PathBuf,
     auto: bool,
     last_backup_at: Option<i64>,
+    last_verified_at: Option<i64>,
     running: bool,
+    /// O que está rodando é só a verificação (pode ser interrompida).
+    verifying: bool,
     /// O último backup foi interrompido (ficou o marcador): fazer um agora.
     needs_recovery: bool,
 }
@@ -129,7 +135,9 @@ fn backup_status_of(app: &AppHandle, state: &State<'_, AppState>, bk: &BackupSta
         dir: settings::backup_dir(app, &s),
         auto: settings::backup_auto(&s),
         last_backup_at: s.backup.last_backup_at,
+        last_verified_at: s.backup.last_verified_at,
         running: bk.running.load(Ordering::SeqCst),
+        verifying: bk.verifying.load(Ordering::SeqCst),
         needs_recovery: settings::backup_pending_file(app).is_ok_and(|p| p.exists()),
     })
 }
@@ -141,6 +149,15 @@ fn backup_paths(app: &AppHandle, state: &State<'_, AppState>) -> CmdResult<(Path
         .lock()
         .map_err(|_| "Estado interno indisponível.".to_string())?;
     Ok((s.projects_root.clone(), settings::backup_dir(app, &s)))
+}
+
+/// Reserva a pasta de backups até o retorno ser descartado.
+fn start_backup_work(bk: &BackupState) -> CmdResult<RunningGuard<'_>> {
+    if bk.running.swap(true, Ordering::SeqCst) {
+        return Err("Já há um backup em andamento.".into());
+    }
+    bk.cancel.store(false, Ordering::SeqCst);
+    Ok(RunningGuard(&bk.running))
 }
 
 #[tauri::command(async)]
@@ -155,14 +172,10 @@ fn backup_create(
     state: State<'_, AppState>,
     bk: State<'_, BackupState>,
 ) -> CmdResult<backup::BackupInfo> {
-    if bk.running.swap(true, Ordering::SeqCst) {
-        return Err("Já há um backup em andamento.".into());
-    }
-    let _running = RunningGuard(&bk.running);
-    bk.cancel.store(false, Ordering::SeqCst);
+    let _running = start_backup_work(&bk)?;
     let (root, dest) = backup_paths(&app, &state)?;
 
-    // Só um backup por vez: qualquer .zip.tmp que sobrou é de um backup interrompido.
+    // Um .zip.tmp é de um backup interrompido das versões antigas do app.
     for tmp in backup::stale_tmps(&dest) {
         let _ = trash::delete(&tmp);
     }
@@ -179,9 +192,7 @@ fn backup_create(
         let _ = app.emit("backup://progress", p);
     })?;
 
-    for file in backup::to_prune(&backup::list(&dest)) {
-        let _ = trash::delete(dest.join(file));
-    }
+    backup::prune(&dest);
     if let Ok(mut s) = state.settings.lock() {
         s.backup.last_backup_at = Some(info.created_at);
         if let Err(e) = settings::save(&app, &s) {
@@ -217,19 +228,66 @@ fn backup_has_changes(app: AppHandle, state: State<'_, AppState>) -> CmdResult<b
     Ok(last.is_none_or(|t| backup::changed_since(&root, t)))
 }
 
-/// Restaura o backup `file` (nome dentro da pasta de backups) numa pasta nova
-/// ao lado da raiz. Devolve o caminho da pasta criada.
 /// Releases publicados no GitHub (changelog), do mais novo para o mais antigo.
 #[tauri::command(async)]
 fn releases_list(app: AppHandle) -> CmdResult<Vec<releases::ReleaseInfo>> {
     releases::fetch(&app.package_info().version.to_string())
 }
 
+/// Restaura o backup `file` (nome dentro da pasta de backups) numa pasta nova ao lado da raiz.
 #[tauri::command(async)]
-fn backup_restore(app: AppHandle, state: State<'_, AppState>, file: String) -> CmdResult<String> {
+fn backup_restore(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bk: State<'_, BackupState>,
+    file: String,
+) -> CmdResult<backup::Restored> {
+    let _running = start_backup_work(&bk)?;
     let (root, dest) = backup_paths(&app, &state)?;
-    let zip = backup::path_of(&dest, &file)?;
-    backup::restore(&zip, &root).map(|p| p.to_string_lossy().into_owned())
+    backup::restore(&dest, &file, &root)
+}
+
+/// Exporta o backup `file` como `.zip` no caminho escolhido pelo usuário.
+#[tauri::command(async)]
+fn backup_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bk: State<'_, BackupState>,
+    file: String,
+    target: String,
+) -> CmdResult<()> {
+    let target = PathBuf::from(target);
+    if !target.is_absolute() {
+        return Err("Escolha um caminho absoluto.".into());
+    }
+    let _running = start_backup_work(&bk)?;
+    let (_, dest) = backup_paths(&app, &state)?;
+    backup::export(&dest, &file, &target, &bk.cancel, |p| {
+        let _ = app.emit("backup://progress", p);
+    })
+}
+
+/// Confere o conteúdo guardado nos backups e conserta o que der a partir dos originais.
+#[tauri::command(async)]
+fn backup_verify(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bk: State<'_, BackupState>,
+) -> CmdResult<backup::Checked> {
+    let _running = start_backup_work(&bk)?;
+    bk.verifying.store(true, Ordering::SeqCst);
+    let _verifying = RunningGuard(&bk.verifying);
+    let (root, dest) = backup_paths(&app, &state)?;
+    let checked = backup::verify(&root, &dest, &bk.cancel, |p| {
+        let _ = app.emit("backup://progress", p);
+    })?;
+    if let Ok(mut s) = state.settings.lock() {
+        s.backup.last_verified_at = Some(backup::now_secs());
+        if let Err(e) = settings::save(&app, &s) {
+            eprintln!("{e}");
+        }
+    }
+    Ok(checked)
 }
 
 #[tauri::command(async)]
@@ -1196,6 +1254,8 @@ pub fn run() {
             backup_list,
             backup_has_changes,
             backup_restore,
+            backup_export,
+            backup_verify,
             set_backup_settings,
             releases_list,
             close_ack,
