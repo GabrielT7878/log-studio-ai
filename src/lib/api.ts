@@ -154,6 +154,12 @@ export const api = {
     invoke<Created>("create_folder", { space, parent }),
   createProject: (space: string, parent: string | null) =>
     invoke<Created>("create_project", { space, parent }),
+  /** Copia uma pasta de fora do app para o espaço, como projeto (null = cancelado). */
+  importFolder: (space: string, parent: string | null, source: string) =>
+    invoke<(Created & { skipped: number }) | null>("import_folder", { space, parent, source }),
+  importCancel: () => invoke<void>("import_cancel"),
+  onImportProgress: (cb: (p: BackupProgress) => void): Promise<UnlistenFn> =>
+    listen<BackupProgress>("import://progress", (e) => cb(e.payload)),
   rename: (space: string, id: string, name: string) =>
     invoke<TreeNode[]>("rename_node", { space, id, name }),
   remove: (space: string, id: string) => invoke<TreeNode[]>("delete_node", { space, id }),

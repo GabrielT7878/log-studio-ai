@@ -6,6 +6,7 @@ mod fetch;
 mod filename;
 mod files;
 mod images;
+mod import;
 mod local_site;
 mod portal;
 mod pty;
@@ -381,6 +382,55 @@ fn create_folder(state: State<'_, AppState>, space: String, parent: Option<Strin
 fn create_project(state: State<'_, AppState>, space: String, parent: Option<String>) -> CmdResult<Created> {
     with_space(&state, &space, |dir| workspace::create(dir, parent.as_deref(), Kind::Project))
         .map(|(tree, id)| Created { tree, id })
+}
+
+#[derive(Default)]
+struct ImportState {
+    running: AtomicBool,
+    cancel: AtomicBool,
+}
+
+#[derive(serde::Serialize)]
+struct Imported {
+    tree: Vec<Node>,
+    id: String,
+    /// Links que não puderam ser copiados.
+    skipped: u64,
+}
+
+/// Copia a pasta `source` (de qualquer lugar do disco, escolhida pelo usuário) para o espaço,
+/// como projeto novo. Emite `import://progress` ({ done, total }); `None` = cancelado.
+#[tauri::command(async)]
+fn import_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    imp: State<'_, ImportState>,
+    space: String,
+    parent: Option<String>,
+    source: String,
+) -> CmdResult<Option<Imported>> {
+    if imp.running.swap(true, Ordering::SeqCst) {
+        return Err("Já há uma importação em andamento.".into());
+    }
+    let _running = RunningGuard(&imp.running);
+    imp.cancel.store(false, Ordering::SeqCst);
+
+    // A cópia pode demorar: não segura o lock, para o app continuar salvando.
+    let space_dir = with_space(&state, &space, |dir| Ok(dir.to_path_buf()))?;
+    let source = import::check_source(Path::new(&source), &space_dir)?;
+    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let copied = import::copy(&source, &space_dir, &imp.cancel, |p| {
+        let _ = app.emit("import://progress", p);
+    })?;
+    let Some(copied) = copied else { return Ok(None) };
+    let (tree, id) = with_space(&state, &space, |dir| workspace::adopt(dir, parent.as_deref(), &copied.dir, &name))?;
+    Ok(Some(Imported { tree, id, skipped: copied.skipped }))
+}
+
+/// Pede para a importação em andamento parar (o que já foi copiado é descartado).
+#[tauri::command]
+fn import_cancel(imp: State<'_, ImportState>) {
+    imp.cancel.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command(async)]
@@ -1116,6 +1166,7 @@ pub fn run() {
             });
             app.manage(PtyManager::default());
             app.manage(BackupState::default());
+            app.manage(ImportState::default());
             app.manage(CloseState::default());
             app.manage(watcher::Watches::default());
             let bridge = Bridge::start(app.handle().clone())
@@ -1157,6 +1208,8 @@ pub fn run() {
             load_tree,
             create_folder,
             create_project,
+            import_folder,
+            import_cancel,
             rename_node,
             delete_node,
             archive_node,

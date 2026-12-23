@@ -107,23 +107,39 @@ export async function openApp(port) {
     await click(b.cx, b.cy);
   };
 
-  /** Cria um projeto pela barra lateral e o abre. */
-  const newProject = async (name) => {
-    await until("barra lateral", () => box("aside"), 30_000);
-    await sleep(500);
+  /** Botão direito no vazio da barra lateral + item do menu. */
+  const sidebarMenu = async (label) => {
     // Pelo evento: o driver do WebKitGTK deixa o botão direito "preso" depois do clique.
     await js(`() => {
       const r = document.querySelector("aside").getBoundingClientRect();
       const at = { clientX: r.x + r.width / 2, clientY: r.y + r.height * 0.6 };
       document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new MouseEvent("contextmenu", { ...at, button: 2, bubbles: true, cancelable: true }));
     }`);
-    await clickOn("button", "Novo projeto");
+    await clickOn("button", label);
+  };
+  /** Cria um projeto pela barra lateral e o abre. */
+  const newProject = async (name) => {
+    await until("barra lateral", () => box("aside"), 30_000);
+    await sleep(500);
+    await sidebarMenu("Novo projeto");
     await until("campo do nome", () => js(`() => document.activeElement?.tagName === "INPUT"`));
     await type(name + KEY.enter);
     await clickOn("aside *", name);
-    await until("projeto aberto", () => js(`() => !document.querySelector('.toolbar [title="Terminal"]').disabled`));
+    await until("projeto aberto", () => js(`() => document.querySelector('.toolbar [title="Terminal"]')?.disabled === false`));
     await sleep(300);
   };
+  /** O seletor de arquivos é uma janela do sistema: responde por ele com `path`. */
+  const answerDialog = (path) =>
+    js(
+      `(path) => {
+        const real = window.fetch;
+        window.fetch = (url, init) =>
+          decodeURIComponent(String(url)).includes("plugin:dialog|open")
+            ? Promise.resolve(new Response(JSON.stringify(path), { headers: { "Content-Type": "application/json", "Tauri-Response": "ok" } }))
+            : real(url, init);
+      }`,
+      path,
+    );
   /** Escolhe a ferramenta e clica no canto superior esquerdo do canvas. */
   const useTool = async (title) => {
     await clickOn(`.toolbar [title="${title}"]`);
@@ -136,5 +152,5 @@ export async function openApp(port) {
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(await call("GET", `${session}/screenshot`), "base64"));
   };
 
-  return { root, js, click, drag, type, chord, box, until, clickOn, newProject, useTool, screenshot, close };
+  return { root, js, click, drag, type, chord, box, until, clickOn, sidebarMenu, newProject, answerDialog, useTool, screenshot, close };
 }

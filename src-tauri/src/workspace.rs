@@ -388,28 +388,62 @@ pub fn create(root: &Path, parent: Option<&str>, kind: Kind) -> Res<(Vec<Node>, 
     let name = unique_name(&parent_dir, base);
     fs::create_dir(parent_dir.join(&name))
         .map_err(|e| format!("Não foi possível criar “{name}”: {e}"))?;
+    let id = insert_new(root, &mut nodes, parent, &parent_dir, name, kind)?;
+    Ok((nodes, id))
+}
 
-    let mut node = make_node(&parent_dir, name.clone(), kind, None);
+/// Transforma `dir` (cópia pronta, dentro do espaço) num projeto chamado `wanted`, ou o mais
+/// parecido que for válido. Vai para a pasta `parent`, ou para a raiz se ela não existir mais.
+pub fn adopt(root: &Path, parent: Option<&str>, dir: &Path, wanted: &str) -> Res<(Vec<Node>, String)> {
+    let mut nodes = load(root)?;
+    let parent = parent.filter(|p| find(&nodes, p).is_some_and(|n| n.kind == Kind::Folder));
+    let parent_dir = parent.map_or_else(|| root.to_path_buf(), |p| abs_path(root, p));
+    let name = unique_name(&parent_dir, &project_name(wanted));
+    fs::rename(dir, parent_dir.join(&name)).map_err(|e| format!("Não foi possível criar “{name}”: {e}"))?;
+    let id = insert_new(root, &mut nodes, parent, &parent_dir, name, Kind::Project)?;
+    Ok((nodes, id))
+}
+
+/// Nome de uma pasta de fora → nome aceito por `validate_name` (".app: v2" → "app_ v2").
+fn project_name(raw: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c })
+        .collect();
+    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let cut: String = clean.chars().take(MAX_NAME_LEN).collect();
+    validate_name(cut.trim_end_matches(['.', ' '])).unwrap_or_else(|_| "Projeto importado".into())
+}
+
+/// Põe na árvore o diretório `name`, já criado em `parent_dir`, salva e devolve o id.
+fn insert_new(
+    root: &Path,
+    nodes: &mut Vec<Node>,
+    parent: Option<&str>,
+    parent_dir: &Path,
+    name: String,
+    kind: Kind,
+) -> Res<String> {
+    let mut node = make_node(parent_dir, name.clone(), kind, None);
     if kind == Kind::Project {
         node.color = Some(random_color());
     }
-    children_mut(&mut nodes, parent)
+    children_mut(nodes, parent)
         .ok_or("Pasta não encontrada.")?
         .push(node);
     // Abre a pasta de destino para o item novo aparecer.
     if let Some(p) = parent {
-        if let Some(folder) = find_mut(&mut nodes, p) {
+        if let Some(folder) = find_mut(nodes, p) {
             folder.expanded = true;
         }
     }
 
-    assign_ids(&mut nodes, "");
-    save(root, &nodes)?;
-    let id = match parent {
+    assign_ids(nodes, "");
+    save(root, nodes)?;
+    Ok(match parent {
         Some(p) => format!("{p}/{name}"),
         None => name,
-    };
-    Ok((nodes, id))
+    })
 }
 
 /// Renomeia o diretório do item.
@@ -710,6 +744,16 @@ mod tests {
     fn temp_root(tag: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("logstudio-test-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn project_name_from_outside() {
+        assert_eq!(project_name("Meu App"), "Meu App");
+        assert_eq!(project_name(".dotfiles"), "dotfiles");
+        assert_eq!(project_name("a:b?"), "a_b_");
+        assert_eq!(project_name("..."), "Projeto importado");
+        assert_eq!(project_name("CON"), "Projeto importado");
+        assert!(validate_name(&project_name(&format!("{}. x", "a".repeat(119)))).is_ok());
     }
 
     #[test]
