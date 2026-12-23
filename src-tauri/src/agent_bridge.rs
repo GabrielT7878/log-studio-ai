@@ -126,7 +126,7 @@ impl Bridge {
             }
         });
         let path = config_path(&self.app.config().identifier, terminal_id);
-        std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap_or_default())
+        write_private(&path, &serde_json::to_string_pretty(&config).unwrap_or_default())
             .map_err(|e| format!("Não foi possível gravar a configuração MCP: {e}"))?;
         lock(&self.sessions).insert(
             token.clone(),
@@ -659,8 +659,42 @@ fn tools() -> Vec<Value> {
     ]
 }
 
+/// Grava o arquivo com o token. No Linux a pasta temporária é de todos os usuários: só o dono
+/// pode ler, e `create_new` não segue um link deixado por outro no mesmo caminho.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+        file.write_all(text.as_bytes())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, text)
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn token_file_is_private_and_does_not_follow_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("logstudio-token-{}", super::new_token().unwrap()));
+        std::fs::create_dir(&base).unwrap();
+        let (target, path) = (base.join("alvo"), base.join("mcp.json"));
+        std::fs::write(&target, "intacto").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        super::write_private(&path, "segredo").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "intacto");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "segredo");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     use super::*;
 
     #[test]

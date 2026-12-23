@@ -110,7 +110,7 @@ fn wanted_file(root: &Path, path: &Path) -> bool {
 /// sem links simbólicos.
 fn collect(root: &Path, dest: &Path) -> Res<Vec<walkdir::DirEntry>> {
     let mut out = Vec::new();
-    let walker = WalkDir::new(root).follow_links(false).into_iter().filter_entry(|e| {
+    let walker = WalkDir::new(root).follow_links(false).sort_by_file_name().into_iter().filter_entry(|e| {
         e.depth() == 0
             || !e.file_type().is_dir()
             || (!skipped_dir(&e.file_name().to_string_lossy()) && !same_path(e.path(), dest))

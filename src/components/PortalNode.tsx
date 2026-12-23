@@ -64,14 +64,15 @@ type Target = { url: string; file?: undefined } | { file: string; url?: undefine
 
 /**
  * Texto da barra → destino. "site/index.html" ou "index.html" é arquivo do projeto;
- * "exemplo.com/pagina.html" (1ª parte com ponto) é site; "C:\..." e file:/// vão ao backend.
+ * "exemplo.com/pagina.html" (1ª parte com ponto) é site; "C:\...", "/home/..." e file:/// vão ao backend.
  */
 export function parseAddress(raw: string): Target | null {
   const text = raw.trim();
-  if (/^[a-z]:[\\/]/i.test(text) || text.startsWith("\\\\")) return { absolute: text };
+  if (/^[a-z]:[\\/]/i.test(text) || text.startsWith("\\\\") || /^\/(?!\/)/.test(text)) return { absolute: text };
   if (/^file:\/\/\//i.test(text)) {
     try {
-      return { absolute: decodeURIComponent(text.slice(8)) };
+      // "file:///C:/x" → "C:/x"; "file:///home/x" → "/home/x"
+      return { absolute: decodeURIComponent(text.slice(/^file:\/\/\/[a-z]:/i.test(text) ? 8 : 7)) };
     } catch {
       return null;
     }
