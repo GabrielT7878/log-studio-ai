@@ -1,9 +1,15 @@
-.PHONY: start release
+.PHONY: start release linux
 
 # Versão de desenvolvimento: identifier, dados, pasta de projetos e ícone próprios
 # (src-tauri/tauri.dev.conf.json) — não interfere na versão instalada.
 start:
 	npm run tauri dev -- --config src-tauri/tauri.dev.conf.json
+
+# Pacote .rpm local (sem assinatura) em src-tauri/target/release/bundle/rpm — só no Linux.
+# Outros formatos: make linux FORMATO=deb (ou appimage).
+FORMATO ?= rpm
+linux:
+	npm run tauri build -- --bundles $(FORMATO) --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
 # Publica uma versão: make release V=0.1.1
 # Atualiza package.json/Cargo.toml, faz commit, cria a tag vX e envia; o GitHub Actions

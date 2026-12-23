@@ -10,7 +10,7 @@ quadros Excalidraw) por projeto. Projetos ficam em pastas reais no disco, organi
 espaços de trabalho. Terminais com Claude Code se ligam ao canvas por uma ponte MCP local
 e podem ler/criar/alterar janelas e desenhar nos quadros.
 
-Plataforma-alvo: **Windows** (ConPTY, WebView2). Idioma do produto, da UI, dos comentários
+Plataformas-alvo: **Windows** (ConPTY, WebView2) e **Linux** (PTY, WebKitGTK). Idioma do produto, da UI, dos comentários
 e das mensagens de erro: **português (pt-BR)**.
 
 ## Comandos
@@ -22,11 +22,14 @@ npx tsc --noEmit -p .           # checagem de tipos do frontend
 cd src-tauri && cargo test      # testes do Rust
 npm run e2e:build               # build de testes do app (identifier .e2e)
 npm run e2e                     # testes e2e (Playwright via CDP), só Windows
+npm run e2e:linux               # testes da interface no Linux (WebKitWebDriver)
+make linux                      # pacote .rpm local, sem assinatura
 make release V=x.y.z            # publica versão (exige árvore git limpa)
 ```
 
 Antes de dar uma tarefa por concluída: `tsc` sem erros, `cargo test` passando e, se mexeu em
-fluxo de UI coberto por e2e (ou corrigiu um bug de UI), `npm run e2e:build && npm run e2e`.
+fluxo de UI coberto por e2e (ou corrigiu um bug de UI), `npm run e2e:build && npm run e2e`
+(no Linux, `npm run e2e:linux`).
 
 ## Estrutura
 
@@ -48,6 +51,7 @@ src/                       Frontend (React)
     agentTools.ts          Implementação das ferramentas MCP do agente no canvas
     canvasNodes.ts         Tipos e validação (sanitize) das janelas salvas
     terminals.ts           Registro dos terminais (xterm.js ↔ PTY do backend)
+    platform.ts            Windows ou Linux: nomes do shell, da Lixeira e do gerenciador de arquivos
     boardScenes.ts         Cenas dos quadros (arquivo .excalidraw por quadro)
   App.css                  Estilos globais (tokens em :root; classes por componente)
 
@@ -56,14 +60,17 @@ src-tauri/                 Backend (Rust)
   src/workspace.rs         Árvore de pastas/projetos + `.logstudio.json` do espaço
   src/spaces.rs            Espaços de trabalho (`.logstudio-workspaces.json` na raiz)
   src/settings.rs          Configurações (`<app_config_dir>/settings.json`)
-  src/pty.rs               Terminais reais (ConPTY) — guarda o cwd de cada sessão
+  src/pty.rs               Terminais reais (ConPTY/PTY) — guarda o cwd de cada sessão
+  src/shell_env.rs         Linux: shell do usuário, PATH dele e limpeza do ambiente do AppImage
   src/agent_bridge.rs      Servidor MCP local (127.0.0.1) + definição das ferramentas do agente
   src/files.rs, images.rs, attachments.rs, boards.rs, portal.rs, fetch.rs, usage.rs …
   tauri.conf.json          Config da versão PUBLICADA (identifier com.logstudio.ai)
+  tauri.linux.conf.json    Somado automaticamente no Linux (formatos dos pacotes)
   tauri.dev.conf.json      Sobrescreve para DEV (identifier .dev, ícone com faixa DEV)
   tauri.e2e.conf.json      Sobrescreve para os testes e2e (identifier .e2e)
 
 e2e/                       Testes e2e (Playwright conectado ao WebView2 via CDP)
+e2e/linux/                 Testes no Linux (WebKitWebDriver, numa tela invisível do mutter)
 .github/workflows/         release.yml (tag v* → release assinado) e e2e.yml (push/PR)
 ```
 
@@ -94,6 +101,13 @@ Os ids de pastas/projetos são **caminhos** (`"Pasta/Projeto"`). Renomear ou mov
   `Result<T, String>` com mensagem em pt-BR pronta para mostrar ao usuário.
 - `AppState.settings` (Mutex) serializa operações no disco: use `with_root`/`with_space`.
 - Testes unitários no próprio módulo (`#[cfg(test)]`), usando pastas em `std::env::temp_dir()`.
+
+**Windows e Linux**
+- O que muda por sistema fica em `cfg(windows)`/`cfg(unix)` no Rust e em `platform.ts` no
+  frontend; não escreva "PowerShell", "Explorer" ou "Lixeira do Windows" direto na interface.
+- O Linux diferencia maiúsculas em nomes: compare itens do disco com `workspace::same_item`.
+- Processos abertos pelo app usam `shell_env::changes()` (aberto pelo menu, o app não tem o
+  PATH do usuário). A pasta temporária é compartilhada: arquivo com segredo só com modo 0600.
 
 **Frontend (React)**
 - Toda chamada ao backend passa por `src/lib/api.ts`.
@@ -144,7 +158,8 @@ Os ids de pastas/projetos são **caminhos** (`"Pasta/Projeto"`). Renomear ou mov
 - Versão única em `package.json` (o `tauri.conf.json` lê de lá) e `src-tauri/Cargo.toml`.
 - `make release V=x.y.z` atualiza as duas, faz commit, cria a tag `vX` e envia; o workflow
   `release.yml` compila, **assina** (secret `TAURI_SIGNING_PRIVATE_KEY`) e publica o
-  instalador NSIS, o `.sig` e o `latest.json` que o updater do app lê.
+  instalador NSIS, os pacotes do Linux (AppImage, `.deb`, `.rpm`), os `.sig` e o `latest.json`
+  que o updater do app lê.
 - Nunca versionar chaves (`*.key`); a chave pública fica em `tauri.conf.json`.
 
 ## Commits

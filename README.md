@@ -7,7 +7,8 @@ criar/alterar janelas e desenhar nos quadros.
 
 ## Instalação
 
-Baixe o instalador (`.exe`) do [último release](../../releases/latest). O app verifica
+Baixe do [último release](../../releases/latest) o instalador do seu sistema: `.exe` (Windows),
+`.rpm` (Fedora), `.deb` (Debian/Ubuntu) ou `.AppImage` (outros Linux x86_64). O app verifica
 novas versões sozinho e se atualiza depois de reiniciar.
 
 ## Desenvolvimento
@@ -29,12 +30,21 @@ interferir nela.
 ```sh
 cd src-tauri && cargo test     # testes do Rust
 npm run e2e:build              # build de testes do app ("Log Studio AI (E2E)")
-npm run e2e                    # testes e2e (Playwright) contra o app de verdade
+npm run e2e                    # Windows: testes e2e (Playwright) contra o app de verdade
+npm run e2e:linux              # Linux: testes da interface (WebKitWebDriver, tela invisível)
 ```
 
 Os testes e2e (`e2e/`) abrem o build de testes com a porta CDP do WebView2 e uma pasta de
 projetos temporária, e controlam a interface com o Playwright (`connectOverCDP`). Só rodam
-no Windows. No GitHub Actions rodam a cada push/PR (`.github/workflows/e2e.yml`).
+no Windows. No Linux, `e2e/linux/` controla o app pelo WebKitWebDriver numa tela invisível
+(precisa de `mutter` e `WebKitWebDriver`). No GitHub Actions, os testes e2e do Windows e os do
+Rust nos dois sistemas rodam a cada push/PR (`.github/workflows/e2e.yml`).
+
+## Pacote local no Linux
+
+```sh
+make linux                     # gera o .rpm (FORMATO=deb ou appimage para os outros)
+```
 
 ## Licença
 
