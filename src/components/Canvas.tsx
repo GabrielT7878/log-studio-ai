@@ -142,6 +142,7 @@ import { RingGauge } from "./RingGauge";
 import { ScriptNode, scriptStatusText, useScriptState, type ScriptAction } from "./ScriptNode";
 import { TerminalNode } from "./TerminalNode";
 import { TextNode } from "./TextNode";
+import { SHELL } from "../lib/platform";
 
 const appWindow = getCurrentWindow();
 
@@ -1473,7 +1474,7 @@ export function Canvas({
   }, []);
 
   const createItems = (rect: ScreenRect): ContextMenuItem[] => [
-    { label: "Terminal (PowerShell)", icon: SquareTerminal, onSelect: () => createTerminal("shell", rect) },
+    { label: `Terminal (${SHELL})`, icon: SquareTerminal, onSelect: () => createTerminal("shell", rect) },
     { label: "Claude Code", icon: CircleDot, onSelect: () => createTerminal("claude", rect) },
     { label: "Codex", icon: Bot, onSelect: () => createTerminal("codex", rect) },
   ];

@@ -459,7 +459,7 @@ pub fn trash_dir(path: &Path) -> Res<()> {
         }
     }
     if is_in_use(&last) {
-        Err("A pasta está em uso por outro programa (Explorer, editor, terminal…). Feche-o e tente de novo.".into())
+        Err("A pasta está em uso por outro programa (gerenciador de arquivos, editor, terminal…). Feche-o e tente de novo.".into())
     } else {
         Err(format!("Não foi possível mover para a Lixeira: {last}"))
     }

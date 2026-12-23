@@ -16,6 +16,9 @@ const DANGEROUS: &[&str] = &[
     "exe", "msi", "msp", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse",
     "wsf", "wsh", "hta", "lnk", "reg", "jar", "cpl", "msc", "appref-ms", "application", "gadget", "inf",
     "scf", "url",
+    // Linux
+    "sh", "bash", "zsh", "fish", "csh", "ksh", "run", "bin", "desktop", "appimage", "deb", "rpm",
+    "flatpak", "flatpakref", "snap",
 ];
 
 #[derive(Serialize)]
@@ -166,6 +169,7 @@ mod tests {
         }
         assert!(valid_file("anx-1a-0.pdf"));
         assert!(is_dangerous("anx-1-0.EXE"));
+        assert!(is_dangerous("anx-1-0.desktop") && is_dangerous("anx-1-0.AppImage") && is_dangerous("anx-1-0.sh"));
         assert!(is_dangerous("setup.ps1"));
         assert!(!is_dangerous("anx-1-0.pdf"));
         assert!(!is_dangerous("README"));

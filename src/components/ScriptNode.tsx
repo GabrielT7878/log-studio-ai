@@ -12,6 +12,7 @@ import {
 import { dragPointer } from "../lib/dragPointer";
 import * as terminals from "../lib/terminals";
 import { TitleInput } from "./TerminalNode";
+import { SHELL_COMMAND } from "../lib/platform";
 
 /** O que a janela pede ao Canvas. */
 export type ScriptAction = "run" | "stop" | "approve" | "expand" | "collapse" | "edit";
@@ -210,7 +211,7 @@ function CommandEditor({ value, onDone }: { value: string; onDone: (command: str
         autoFocus
         spellCheck={false}
         maxLength={SCRIPT_MAX}
-        placeholder="Comando do PowerShell, ex.: npm run dev"
+        placeholder={`Comando do ${SHELL_COMMAND}, ex.: npm run dev`}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();

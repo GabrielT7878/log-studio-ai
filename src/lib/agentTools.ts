@@ -53,6 +53,7 @@ import {
   type TextWeight,
 } from "./canvasNodes";
 import type { ScriptState } from "./terminals";
+import { SHELL_COMMAND } from "./platform";
 
 /** Pedido vindo do Rust (evento "agent-request"). */
 export interface AgentRequest {
@@ -700,7 +701,7 @@ export async function runTool(
 
     case "create_script": {
       const command = str(args, "command", SCRIPT_MAX)?.trim();
-      if (!command) throw new ToolError(`Informe "command" (comando do PowerShell).`);
+      if (!command) throw new ToolError(`Informe "command" (comando do ${SHELL_COMMAND}).`);
       const title = str(args, "title", 200)?.trim() || SCRIPT_DEFAULT_TITLE;
       const w = SCRIPT_DEFAULT_W;
       const node: ScriptNodeData = {
