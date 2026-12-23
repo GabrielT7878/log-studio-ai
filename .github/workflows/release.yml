@@ -1,5 +1,6 @@
 # Publica um release quando uma tag v* é enviada (ex.: `make release V=0.1.1`).
-# Gera o instalador NSIS assinado, o .sig e o latest.json que o updater do app lê.
+# Gera o instalador NSIS (Windows) e os pacotes AppImage, .deb e .rpm (Linux), assinados, e o
+# latest.json que o updater do app lê.
 name: Release
 
 on:
@@ -12,9 +13,22 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      # Um de cada vez: cada sistema acrescenta a sua parte ao mesmo latest.json do release.
+      max-parallel: 1
+      matrix:
+        # Ubuntu 22.04: a glibc mais antiga com webkit2gtk-4.1, para rodar em mais distribuições.
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Dependências do Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf rpm xdg-utils
 
       - uses: actions/setup-node@v4
         with:
@@ -37,7 +51,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Log Studio AI ${{ github.ref_name }}
-          releaseBody: Baixe e rode o instalador `.exe`. Quem já tem o app instalado recebe a atualização pelo próprio app.
+          releaseBody: "Windows: baixe e rode o instalador `.exe`. Linux: use o `.rpm` (Fedora), o `.deb` (Debian/Ubuntu) ou o `.AppImage`. Quem já tem o app instalado recebe a atualização pelo próprio app."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
