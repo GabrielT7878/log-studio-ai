@@ -32,7 +32,6 @@ import {
   MousePointer2,
   PanelBottom,
   Paperclip,
-  Pencil,
   PenTool,
   Plus,
   RotateCw,
@@ -133,6 +132,7 @@ import { AttachmentNode } from "./AttachmentNode";
 import { BoardNode } from "./BoardNode";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { ExcalidrawIcon } from "./ExcalidrawIcon";
 import { FolderNode } from "./FolderNode";
 import { ImageNode } from "./ImageNode";
 import { NoteNode } from "./NoteNode";
@@ -148,7 +148,7 @@ const appWindow = getCurrentWindow();
 
 type ToolId = "select" | "terminal" | "script" | "note" | "attach" | "folder" | "portal" | "text" | "draw";
 
-const tools: { id: ToolId; icon: typeof MousePointer2; label: string }[] = [
+const tools: { id: ToolId; icon: ComponentType<{ size?: number | string }>; label: string }[] = [
   { id: "select", icon: MousePointer2, label: "Selecionar" },
   { id: "terminal", icon: SquareTerminal, label: "Terminal" },
   { id: "script", icon: SquareCode, label: "Script" },
@@ -157,7 +157,7 @@ const tools: { id: ToolId; icon: typeof MousePointer2; label: string }[] = [
   { id: "folder", icon: Folder, label: "Pasta" },
   { id: "portal", icon: Globe, label: "Portal" },
   { id: "text", icon: Type, label: "Texto" },
-  { id: "draw", icon: Pencil, label: "Desenhar" },
+  { id: "draw", icon: ExcalidrawIcon, label: "Desenhar" },
 ];
 // Ferramentas que já funcionam (as outras são só visuais por enquanto).
 const WORKING_TOOLS: ToolId[] = ["select", "terminal", "script", "note", "attach", "folder", "portal", "text", "draw"];
