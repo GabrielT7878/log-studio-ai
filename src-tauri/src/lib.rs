@@ -634,12 +634,15 @@ fn pty_kill_all(ptys: State<'_, PtyManager>, bridge: State<'_, BridgeState>) {
     }
 }
 
+/// Programa de arquivos do sistema, nas mensagens.
+const FILE_MANAGER: &str = if cfg!(windows) { "Explorer" } else { "gerenciador de arquivos" };
+
 #[tauri::command(async)]
 fn open_in_explorer(app: AppHandle, state: State<'_, AppState>, space: String, id: String) -> CmdResult<()> {
     let path = with_space(&state, &space, |dir| workspace::path_of(dir, &id))?;
     app.opener()
         .open_path(path.to_string_lossy().to_string(), None::<&str>)
-        .map_err(|e| format!("Não foi possível abrir no Explorer: {e}"))
+        .map_err(|e| format!("Não foi possível abrir no {FILE_MANAGER}: {e}"))
 }
 
 /// Cria a pasta (se ainda não existir) e a abre no Explorer.
@@ -1019,7 +1022,7 @@ fn attachment_read_text(
     files::read_text(&attachments::dir(&dir), &file)
 }
 
-/// Abre o anexo no app padrão do Windows (nunca executáveis/scripts).
+/// Abre o anexo no app padrão do sistema (nunca executáveis/scripts).
 #[tauri::command(async)]
 fn open_attachment(
     app: AppHandle,
@@ -1051,7 +1054,7 @@ fn reveal_attachment(
     let path = attachments::path(&dir, &file)?;
     app.opener()
         .reveal_item_in_dir(&path)
-        .map_err(|e| format!("Não foi possível mostrar no Explorer: {e}"))
+        .map_err(|e| format!("Não foi possível mostrar no {FILE_MANAGER}: {e}"))
 }
 
 #[tauri::command(async)]

@@ -1,5 +1,6 @@
 // Cards do canvas de um projeto: terminais e notas.
 // Posição e tamanho em coordenadas do "mundo" (independentes do zoom).
+import { isWindows, SHELL } from "./platform";
 
 export type AgentKind = "shell" | "claude" | "codex";
 
@@ -159,7 +160,7 @@ export interface BoardNodeData {
 }
 
 /**
- * Script: botão que roda um comando do PowerShell na pasta do projeto. Recolhido mostra só
+ * Script: botão que roda um comando do shell (PowerShell no Windows) na pasta do projeto. Recolhido mostra só
  * o botão com o status; expandido mostra os logs (xterm). O status vive em `terminals.ts`.
  */
 export interface ScriptNodeData {
@@ -168,7 +169,7 @@ export interface ScriptNodeData {
   /** Janelas conectadas compartilham o mesmo id de grupo (movem juntas). */
   group?: string;
   title: string;
-  /** Comando do PowerShell ("" = ainda não configurado). */
+  /** Comando do shell ("" = ainda não configurado). */
   command: string;
   /** false = comando definido/alterado por um agente: o usuário precisa aprovar antes de rodar. */
   approved: boolean;
@@ -205,7 +206,7 @@ export type NodePatch = Partial<Omit<TerminalNodeData, "id" | "type">> &
   Partial<Omit<ScriptNodeData, "id" | "type">>;
 
 export const AGENTS: Record<AgentKind, { title: string; color: string }> = {
-  shell: { title: "PowerShell", color: "#9a9a9e" },
+  shell: { title: SHELL, color: "#9a9a9e" },
   claude: { title: "Claude Code", color: "#e07a55" },
   codex: { title: "Codex", color: "#3fa37a" },
 };
@@ -285,16 +286,19 @@ export const NOTE_FONT_MIN = 8;
 export const NOTE_FONT_MAX = 48;
 export const NOTE_DEFAULTS = { title: "Nota", color: "yellow" as string, fontSize: 16, font: "", preview: false };
 /** Fontes sugeridas no seletor (as instaladas aparecem em "Todas as fontes"). */
-export const SUGGESTED_FONTS = [
-  "Consolas",
-  "Cascadia Code",
-  "Cascadia Mono",
-  "Courier New",
-  "Georgia",
-  "Times New Roman",
-  "Segoe UI",
-  "Arial",
-];
+export const SUGGESTED_FONTS = isWindows
+  ? ["Consolas", "Cascadia Code", "Cascadia Mono", "Courier New", "Georgia", "Times New Roman", "Segoe UI", "Arial"]
+  : [
+      "JetBrains Mono",
+      "Adwaita Mono",
+      "Noto Sans Mono",
+      "DejaVu Sans Mono",
+      "Liberation Mono",
+      "Adwaita Sans",
+      "Noto Sans",
+      "Noto Serif",
+      "Liberation Sans",
+    ];
 const MONO_STACK = '"Cascadia Mono", Consolas, monospace';
 
 /** CSS font-family de uma nota ("" = padrão monoespaçada). */

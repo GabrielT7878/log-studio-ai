@@ -45,6 +45,7 @@ import { scrubNumber } from "../lib/scrub";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { FontPicker, NotePopover } from "./NotePopover";
 import { SmoothCaret } from "./SmoothCaret";
+import { TRASH } from "../lib/platform";
 
 interface Props {
   node: FolderNodeData;
@@ -467,8 +468,8 @@ export function FolderNode({ node, space, projectId, projectName, zoom, selected
     const name = baseName(rel);
     const ok = await ask(
       isDir
-        ? `A pasta "${name}" e tudo o que está dentro dela serão movidos para a Lixeira do Windows.`
-        : `O arquivo "${name}" será movido para a Lixeira do Windows.`,
+        ? `A pasta "${name}" e tudo o que está dentro dela serão movidos para a ${TRASH}.`
+        : `O arquivo "${name}" será movido para a ${TRASH}.`,
       { title: `Excluir "${name}"?`, kind: "warning", okLabel: "Excluir", cancelLabel: "Cancelar" },
     );
     if (!ok) return;

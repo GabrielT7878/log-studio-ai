@@ -20,6 +20,7 @@ import { ATTACHMENT_MIN_H, ATTACHMENT_MIN_W, type AttachmentNodeData, type NodeP
 import { dragPointer } from "../lib/dragPointer";
 import { renderMarkdown } from "../lib/markdown";
 import { TitleInput } from "./TerminalNode";
+import { FILE_MANAGER } from "../lib/platform";
 
 interface Props {
   node: AttachmentNodeData;
@@ -138,7 +139,7 @@ export function AttachmentNode({ node, space, projectId, zoom, selected, editing
               <ExternalLink size={14} />
             </button>
           )}
-          <button className="fb-icon-btn" title="Mostrar no Explorer" onClick={reveal}>
+          <button className="fb-icon-btn" title={`Mostrar no ${FILE_MANAGER}`} onClick={reveal}>
             <FolderOpen size={14} />
           </button>
           {onToggleFullscreen && (
@@ -190,7 +191,7 @@ export function AttachmentNode({ node, space, projectId, zoom, selected, editing
                   </button>
                 )}
                 <button className="fbs-btn" onClick={reveal}>
-                  Mostrar no Explorer
+                  Mostrar no {FILE_MANAGER}
                 </button>
               </div>
             </div>

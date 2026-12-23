@@ -38,6 +38,7 @@ import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { NameModal } from "./NameModal";
 import { ProjectWheel, touchRecentProject } from "./ProjectWheel";
 import { WorkspaceTree } from "./WorkspaceTree";
+import { FILE_MANAGER, TRASH } from "../lib/platform";
 
 // Limites de largura da sidebar (px)
 const SIDEBAR_MIN = 240;
@@ -55,16 +56,16 @@ type DeleteTarget = { kind: "node"; node: TreeNode } | { kind: "space"; name: st
 
 function deleteDetail(t: DeleteTarget): string {
   if (t.kind === "space") {
-    return "O espaço de trabalho e todas as pastas e projetos dentro dele serão movidos para a Lixeira do Windows.";
+    return `O espaço de trabalho e todas as pastas e projetos dentro dele serão movidos para a ${TRASH}.`;
   }
   const n = t.node;
   if (n.kind === "project") {
-    return "O diretório do projeto e todo o seu conteúdo serão movidos para a Lixeira do Windows.";
+    return `O diretório do projeto e todo o seu conteúdo serão movidos para a ${TRASH}.`;
   }
   const count = n.children.length;
   return count > 0
-    ? `A pasta e tudo o que está dentro dela (${count} ${count === 1 ? "item" : "itens"}) serão movidos para a Lixeira do Windows.`
-    : "A pasta será movida para a Lixeira do Windows.";
+    ? `A pasta e tudo o que está dentro dela (${count} ${count === 1 ? "item" : "itens"}) serão movidos para a ${TRASH}.`
+    : `A pasta será movida para a ${TRASH}.`;
 }
 
 /** Modal de nome de espaço: criar um novo ou renomear o atual. */
@@ -198,7 +199,7 @@ export function Sidebar({
   const archivedMenu = (n: FolderNode | ProjectNode): ContextMenuItem[] => [
     { label: "Desarquivar", icon: ArchiveRestore, onSelect: () => void unarchiveNode(n.id) },
     { label: "Copiar caminho", icon: ClipboardCopy, divider: true, onSelect: () => void copyPath(n.id) },
-    { label: "Abrir no Explorer", icon: FolderOpen, onSelect: () => openInExplorer(n.id) },
+    { label: `Abrir no ${FILE_MANAGER}`, icon: FolderOpen, onSelect: () => openInExplorer(n.id) },
     {
       label: "Excluir",
       icon: Trash2,
@@ -401,7 +402,7 @@ export function Sidebar({
                 { label: "Copiar caminho", icon: ClipboardCopy, onSelect: () => void copyPath(f.id) },
                 { label: "Nova pasta", icon: FolderPlus, divider: true, onSelect: () => newFolder(f.id) },
                 { label: "Novo projeto", icon: SquarePlus, onSelect: () => newProject(f.id) },
-                { label: "Abrir no Explorer", icon: FolderOpen, divider: true, onSelect: () => openInExplorer(f.id) },
+                { label: `Abrir no ${FILE_MANAGER}`, icon: FolderOpen, divider: true, onSelect: () => openInExplorer(f.id) },
                 { label: "Renomear", icon: Pencil, onSelect: () => startRename(f.id) },
                 { label: "Arquivar", icon: Archive, onSelect: () => void archiveNode(f.id) },
                 {
@@ -415,7 +416,7 @@ export function Sidebar({
             onProjectMenu={(e, p) =>
               openMenu(e, [
                 { label: "Copiar caminho", icon: ClipboardCopy, onSelect: () => void copyPath(p.id) },
-                { label: "Abrir no Explorer", icon: FolderOpen, onSelect: () => openInExplorer(p.id) },
+                { label: `Abrir no ${FILE_MANAGER}`, icon: FolderOpen, onSelect: () => openInExplorer(p.id) },
                 { label: "Renomear", icon: Pencil, onSelect: () => startRename(p.id) },
                 { label: "Arquivar", icon: Archive, onSelect: () => void archiveNode(p.id) },
                 {

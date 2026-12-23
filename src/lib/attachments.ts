@@ -10,12 +10,13 @@ const EXT: Record<Exclude<AttachmentKind, "file">, string[]> = {
   exec: [
     "exe", "msi", "msp", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse",
     "wsf", "wsh", "hta", "lnk", "reg", "jar", "cpl", "msc", "appref-ms", "application", "gadget", "inf",
-    "scf", "url",
+    "scf", "url", "sh", "bash", "zsh", "fish", "csh", "ksh", "run", "bin", "desktop", "appimage", "deb", "rpm",
+    "flatpak", "flatpakref", "snap",
   ],
   text: [
     "txt", "md", "markdown", "mdx", "json", "jsonc", "csv", "tsv", "log", "xml", "yaml", "yml", "toml",
     "ini", "cfg", "conf", "env", "html", "htm", "css", "scss", "less", "ts", "tsx", "jsx", "mjs", "cjs",
-    "py", "rs", "go", "java", "kt", "c", "h", "cpp", "hpp", "cc", "cs", "rb", "php", "sh", "bash", "zsh",
+    "py", "rs", "go", "java", "kt", "c", "h", "cpp", "hpp", "cc", "cs", "rb", "php",
     "sql", "lua", "swift", "dart", "vue", "svelte", "gradle", "r", "pl", "graphql", "proto", "diff", "patch",
     "gitignore", "dockerfile",
   ],
