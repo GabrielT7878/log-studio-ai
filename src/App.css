@@ -4316,6 +4316,12 @@ html.fb-dragging iframe,
   pointer-events: none;
 }
 
+/* Menu, nome do projeto e botões do app: centralizados na faixa, sem cobrir a janela */
+.canvas.has-fullscreen > :is(.canvas-menu, .top-actions) {
+  top: 0;
+  height: calc(var(--fs-top) * 1px);
+}
+
 /* Botão ⤢/⤡ nos cabeçalhos */
 .fs-btn {
   flex-shrink: 0;

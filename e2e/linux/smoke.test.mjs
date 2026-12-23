@@ -70,6 +70,28 @@ describe("Linux", { concurrency: 1 }, () => {
     await app.until("texto colado", async () => /^copia_9_fim$/m.test(await termText(app)), 5_000);
   });
 
+  appTest("em tela cheia, o menu e os botões do topo ficam centralizados na faixa, sem cobrir a janela", async (app) => {
+    await app.newProject("Tela cheia");
+    await openShell(app);
+    await app.clickOn('aside ~ .canvas [title="Menu"]'); // recolhe a barra: aparece o nome do projeto
+    await app.until("nome do projeto", () => app.box(".ws-pill"));
+    await app.clickOn(".term-fs-btn");
+    await app.until("tela cheia", () => app.box(".term-node.fullscreen"));
+    await sleep(500);
+    const pos = await app.js(`() => {
+      const rect = (s) => document.querySelector(s).getBoundingClientRect();
+      const center = (s) => rect(s).y + rect(s).height / 2;
+      return {
+        strip: rect(".term-node.fullscreen").top,
+        bottom: rect(".canvas-menu").bottom,
+        centers: [".canvas-menu .round-btn", ".ws-pill", ".win-btn"].map(center),
+      };
+    }`);
+    if (process.env.LOGSTUDIO_E2E_SHOTS) await app.screenshot("tela-cheia");
+    assert.ok(pos.bottom <= pos.strip, `menu até ${pos.bottom}, janela a partir de ${pos.strip}`);
+    for (const c of pos.centers) assert.ok(Math.abs(c - pos.strip / 2) <= 0.5, JSON.stringify(pos));
+  });
+
   appTest("script mostra a saída e o código de erro", async (app) => {
     await app.newProject("Scripts");
     await app.useTool("Script");
