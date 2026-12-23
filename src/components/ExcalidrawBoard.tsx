@@ -94,6 +94,7 @@ function Editor({ sceneRef }: { sceneRef: SceneRef }) {
       scrollY: appState.scrollY,
       zoom: appState.zoom.value,
       viewBackgroundColor: appState.viewBackgroundColor,
+      theme: appState.theme,
     });
   };
 
@@ -122,7 +123,6 @@ function Editor({ sceneRef }: { sceneRef: SceneRef }) {
     <div className="bd-excalidraw" onPointerEnter={refresh} onPointerDownCapture={refresh}>
       <Excalidraw
         excalidrawAPI={(api) => (apiRef.current = api)}
-        theme="dark"
         langCode="pt-BR"
         autoFocus
         initialData={{
@@ -133,15 +133,18 @@ function Editor({ sceneRef }: { sceneRef: SceneRef }) {
             scrollY: saved.scrollY,
             zoom: { value: saved.zoom as NormalizedZoomValue },
             viewBackgroundColor: saved.viewBackgroundColor,
+            // Sem a prop `theme`: ela impediria a troca pelo menu do Excalidraw.
+            theme: saved.theme,
           },
         }}
         onChange={onChange}
         UIOptions={{
           canvasActions: {
-            // O arquivo é do app: sem "Abrir", "Salvar em arquivo" nem trocar tema.
+            // O arquivo é do app: sem "Abrir" nem "Salvar em arquivo".
             loadScene: false,
             saveToActiveFile: false,
-            toggleTheme: false,
+            // Fundo branco ou escuro, salvo em cada quadro.
+            toggleTheme: true,
             export: false,
             saveAsImage: true,
           },
@@ -156,6 +159,8 @@ function Preview({ sceneRef, onEdit }: { sceneRef: SceneRef; onEdit: () => void 
   const ref = useRef<HTMLDivElement>(null);
   const [scene, setLocal] = useState<BoardScene>(() => cachedScene(sceneRef) ?? emptyScene());
   const elements = useMemo(() => scene.elements.filter((e) => !e.isDeleted), [scene]);
+  const dark = scene.theme === "dark";
+  const background = scene.viewBackgroundColor === "transparent" ? "#ffffff" : scene.viewBackgroundColor;
 
   // Mudança de fora (ex.: o agente desenhou): refaz a prévia.
   useEffect(() => subscribeScene(sceneRef, setLocal), [sceneRef]);
@@ -166,7 +171,7 @@ function Preview({ sceneRef, onEdit }: { sceneRef: SceneRef; onEdit: () => void 
     exportToSvg({
       elements: elements as unknown as Elements,
       files: scene.files as unknown as BinaryFiles,
-      appState: { exportBackground: false, exportWithDarkMode: true, viewBackgroundColor: scene.viewBackgroundColor },
+      appState: { exportBackground: false, exportWithDarkMode: dark, viewBackgroundColor: scene.viewBackgroundColor },
       exportPadding: 16,
     })
       // (os tipos do exportToSvg não resolvem fora do monorepo do Excalidraw: anotados aqui)
@@ -181,10 +186,10 @@ function Preview({ sceneRef, onEdit }: { sceneRef: SceneRef; onEdit: () => void 
     return () => {
       alive = false;
     };
-  }, [scene, elements]);
+  }, [scene, elements, dark]);
 
   return (
-    <div className="bd-preview">
+    <div className={`bd-preview${dark ? "" : " light"}`} style={dark ? undefined : { background }}>
       {elements.length === 0 ? <div className="bd-empty">Quadro vazio</div> : <div ref={ref} className="bd-preview-img" />}
       <button
         className="bd-edit-btn"
@@ -560,13 +565,13 @@ export function describeElements(elements: readonly BoardElement[]) {
     });
 }
 
-/** PNG (base64) do quadro como o usuário vê (tema escuro), com o maior lado limitado. */
+/** PNG (base64) do quadro como o usuário vê (no tema do quadro), com o maior lado limitado. */
 export async function snapshotPng(scene: BoardScene, maxSize = 1600): Promise<string> {
   const elements = scene.elements.filter((e) => !e.isDeleted);
   const blob: Blob = await exportToBlob({
     elements: elements as unknown as Elements,
     files: scene.files as unknown as BinaryFiles,
-    appState: { exportBackground: true, exportWithDarkMode: true, viewBackgroundColor: scene.viewBackgroundColor },
+    appState: { exportBackground: true, exportWithDarkMode: scene.theme === "dark", viewBackgroundColor: scene.viewBackgroundColor },
     mimeType: "image/png",
     maxWidthOrHeight: maxSize,
     exportPadding: 24,

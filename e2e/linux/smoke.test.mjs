@@ -225,5 +225,17 @@ describe("Linux", { concurrency: 1 }, () => {
     await app.drag([c.cx - 90, c.cy - 60], [c.cx, c.cy], [c.cx + 90, c.cy + 60]);
     // Com uma forma selecionada, o Excalidraw mostra o painel de propriedades.
     await app.until("retângulo", () => app.box(".excalidraw .selected-shape-actions"), 5_000);
+
+    // Fundo branco por padrão; o menu troca para escuro e a escolha fica salva no quadro.
+    const isDark = () => app.js(`() => document.querySelector(".excalidraw").classList.contains("theme--dark")`);
+    assert.equal(await isDark(), false);
+    await app.clickOn('[data-testid="main-menu-trigger"]');
+    await app.until("menu", () => app.box('[data-testid="toggle-dark-mode"]'));
+    await app.clickOn('[data-testid="toggle-dark-mode"]');
+    await app.until("tema escuro", isDark);
+    await app.clickOn(".bd-fs-btn");
+    await app.until("prévia escura", () => app.box(".bd-preview:not(.light) svg"));
+    await app.clickOn(".bd-fs-btn");
+    await app.until("editor ainda escuro", isDark);
   });
 });

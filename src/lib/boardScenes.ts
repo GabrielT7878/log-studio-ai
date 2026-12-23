@@ -12,6 +12,8 @@ export interface BoardElement {
   [key: string]: unknown;
 }
 
+export type BoardTheme = "light" | "dark";
+
 export interface BoardScene {
   elements: readonly BoardElement[];
   files: Record<string, unknown>;
@@ -19,6 +21,8 @@ export interface BoardScene {
   scrollY: number;
   zoom: number;
   viewBackgroundColor: string;
+  /** "light" = fundo branco (padrão); "dark" = o Excalidraw inverte as cores (fundo escuro). */
+  theme: BoardTheme;
 }
 
 const SAVE_DELAY_MS = 800;
@@ -29,8 +33,8 @@ export const emptyScene = (): BoardScene => ({
   scrollX: 0,
   scrollY: 0,
   zoom: 1,
-  // Branco: no tema escuro o Excalidraw inverte as cores (aparece escuro).
   viewBackgroundColor: "#ffffff",
+  theme: "light",
 });
 
 type Ref = { space: string; projectId: string; id: string };
@@ -48,7 +52,13 @@ function fromFile(json: string): BoardScene {
   const data = JSON.parse(json) as {
     elements?: BoardElement[];
     files?: Record<string, unknown>;
-    appState?: { scrollX?: number; scrollY?: number; zoom?: { value?: number }; viewBackgroundColor?: string };
+    appState?: {
+      scrollX?: number;
+      scrollY?: number;
+      zoom?: { value?: number };
+      viewBackgroundColor?: string;
+      theme?: string;
+    };
   };
   const base = emptyScene();
   return {
@@ -58,6 +68,7 @@ function fromFile(json: string): BoardScene {
     scrollY: data.appState?.scrollY ?? base.scrollY,
     zoom: data.appState?.zoom?.value ?? base.zoom,
     viewBackgroundColor: data.appState?.viewBackgroundColor ?? base.viewBackgroundColor,
+    theme: data.appState?.theme === "dark" ? "dark" : base.theme,
   };
 }
 
@@ -74,6 +85,7 @@ function toFile(scene: BoardScene): string {
       elements,
       appState: {
         viewBackgroundColor: scene.viewBackgroundColor,
+        theme: scene.theme,
         scrollX: scene.scrollX,
         scrollY: scene.scrollY,
         zoom: { value: scene.zoom },

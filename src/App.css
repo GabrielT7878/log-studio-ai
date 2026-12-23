@@ -4254,6 +4254,11 @@ html.fb-dragging iframe,
   font-size: calc(13px * var(--zoom));
 }
 
+/* Quadro de fundo branco */
+.bd-preview.light .bd-empty {
+  color: #6b6b70;
+}
+
 .bd-edit-btn {
   zoom: var(--zoom);
   display: flex;
