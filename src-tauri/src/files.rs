@@ -174,7 +174,7 @@ pub fn rename(root: &Path, rel: &str, raw_name: &str) -> Res<String> {
         return Ok(to);
     }
     let dst = src.with_file_name(&name);
-    if dst.exists() && !crate::workspace::same_name(&current, &name) {
+    if dst.exists() && !crate::workspace::same_item(&src, &dst) {
         return Err(format!("Já existe um item chamado \"{name}\" aqui."));
     }
     fs::rename(&src, &dst).map_err(|e| format!("Não foi possível renomear: {e}"))?;
@@ -329,11 +329,20 @@ mod tests {
     #[test]
     fn blocks_paths_outside_project() {
         let root = temp_root("resolve");
-        for bad in ["..", "../x", "src/../../x", "C:/Windows", "C:\\Windows"] {
+        for bad in ["..", "../x", "src/../../x"] {
             assert!(resolve(&root, bad).is_err(), "{bad}");
+        }
+        // No Linux "C:" e "\\" são nomes comuns: o caminho continua dentro do projeto.
+        for win in ["C:/Windows", "C:\\Windows"] {
+            if cfg!(windows) {
+                assert!(resolve(&root, win).is_err(), "{win}");
+            } else {
+                assert!(resolve(&root, win).unwrap().starts_with(&root), "{win}");
+            }
         }
         // Barras no começo são ignoradas: o caminho continua dentro do projeto.
         assert_eq!(resolve(&root, "/etc").unwrap(), root.join("etc"));
+        #[cfg(windows)]
         assert_eq!(resolve(&root, "\\\\server\\x").unwrap(), root.join("server").join("x"));
         assert!(resolve(&root, "src/sub").is_ok());
         assert!(resolve(&root, "").is_ok());

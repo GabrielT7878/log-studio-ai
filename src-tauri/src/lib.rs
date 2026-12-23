@@ -11,6 +11,8 @@ mod portal;
 mod pty;
 mod releases;
 mod settings;
+#[cfg(unix)]
+mod shell_env;
 mod spaces;
 mod usage;
 mod watcher;
@@ -476,7 +478,18 @@ fn list_fonts() -> Vec<String> {
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        // fontconfig: uma família por linha, às vezes com nomes alternativos ("Nome,Apelido").
+        let out = std::process::Command::new("fc-list").args([":", "family"]).output();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let mut names: Vec<String> = text
+            .lines()
+            .filter_map(|l| l.split(',').next())
+            .map(|n| n.replace('\\', "").trim().to_string())
+            .filter(|n| !n.is_empty() && !n.starts_with('.'))
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup();
+        names
     }
 }
 
@@ -1090,6 +1103,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // Lê o PATH do shell em segundo plano, para o primeiro terminal não esperar.
+            #[cfg(unix)]
+            std::thread::spawn(shell_env::path);
             let settings = settings::load(app.handle());
             let _ = std::fs::create_dir_all(&settings.projects_root);
             app.manage(AppState {
@@ -1227,6 +1243,9 @@ mod tests {
     fn lists_installed_fonts() {
         let fonts = super::list_fonts();
         println!("{} fontes; ex.: {:?}", fonts.len(), &fonts[..fonts.len().min(5)]);
+        #[cfg(windows)]
         assert!(fonts.iter().any(|f| f == "Consolas" || f == "Arial"), "{fonts:?}");
+        #[cfg(not(windows))]
+        assert!(!fonts.is_empty());
     }
 }

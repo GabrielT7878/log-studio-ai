@@ -72,9 +72,10 @@ const sessions = new Map<string, Session>();
 // Ao iniciar o app (ou recarregar a página), encerra processos órfãos antes do primeiro terminal.
 const ready = api.ptyKillAll().catch(() => undefined);
 
-/** "file:///C:/pasta/x" → "C:\pasta\x" */
+/** "file:///C:/pasta/x" → "C:\pasta\x"; "file:///home/x" → "/home/x" */
 function fileUrlToPath(url: URL) {
-  return decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/, "$1").replace(/\//g, "\\");
+  const path = decodeURIComponent(url.pathname);
+  return /^\/[A-Za-z]:/.test(path) ? path.slice(1).replace(/\//g, "\\") : path;
 }
 
 /**

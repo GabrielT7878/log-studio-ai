@@ -1,9 +1,9 @@
-//! Terminais de verdade (ConPTY no Windows) para os cards do canvas.
+//! Terminais de verdade (ConPTY no Windows, PTY no Linux) para os cards do canvas.
 //!
 //! - Cada sessão tem um `id` (o id do card no frontend).
 //! - O programa é escolhido aqui a partir de uma lista fixa (`Agent`). A exceção é
 //!   `Agent::Script`: a janela Script do canvas roda um comando definido pelo usuário (ou
-//!   pelo agente, com aprovação do usuário no frontend). O terminal PowerShell já aceita
+//!   pelo agente, com aprovação do usuário no frontend). O terminal do shell já aceita
 //!   qualquer texto digitado (`write`), então isso não abre uma capacidade nova.
 //! - A saída vai para o frontend por um `Channel`, em texto UTF-8 (sequências
 //!   quebradas entre leituras são remontadas).
@@ -29,6 +29,11 @@ pub enum PtyEvent {
 
 /// Tamanho máximo do comando de um Script.
 pub const SCRIPT_MAX: usize = 4000;
+/// Espera pelo resto da saída depois que o processo termina.
+const DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+/// Tempo para os processos saírem sozinhos depois do SIGHUP.
+#[cfg(unix)]
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// O que roda no terminal.
 #[derive(Clone, Debug)]
@@ -36,7 +41,7 @@ pub enum Agent {
     Shell,
     Claude,
     Codex,
-    /// Comando do PowerShell (janela Script); o processo termina com o comando.
+    /// Comando do shell: PowerShell no Windows, `$SHELL` no Linux (janela Script); o processo termina com o comando.
     Script(String),
 }
 
@@ -73,30 +78,63 @@ pub struct CanvasLink {
     pub terminal_id: String,
 }
 
-/// Texto entre aspas simples para o PowerShell ('' escapa ').
-fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+/// Texto entre aspas simples para o shell (PowerShell: '' escapa '; POSIX: '\'').
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', if cfg!(windows) { "''" } else { "'\\''" }))
+}
+
+/// Shell com o script (termina com ele), com o programa do agente (depois dele, continua no
+/// shell) ou só o shell.
+#[cfg(windows)]
+fn shell_command(script: Option<&str>, program: Option<&str>) -> CommandBuilder {
+    let mut cmd = CommandBuilder::new("powershell.exe");
+    cmd.arg("-NoLogo");
+    if let Some(script) = script {
+        // Sem -NoExit: o processo termina com o comando e o código de saída vai ao frontend.
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]);
+    } else if let Some(program) = program {
+        // -NoExit: ao sair do agente, continua no PowerShell.
+        // Bypass (só neste processo): permite os atalhos .ps1 criados pelo npm.
+        cmd.args(["-NoExit", "-ExecutionPolicy", "Bypass", "-Command", program]);
+    }
+    cmd
+}
+
+#[cfg(unix)]
+fn shell_command(script: Option<&str>, program: Option<&str>) -> CommandBuilder {
+    let shell = crate::shell_env::shell();
+    let mut cmd = CommandBuilder::new(&shell);
+    if let Some(script) = script {
+        cmd.args(["-c", script]);
+    } else if let Some(program) = program {
+        // Interativo: carrega o ~/.bashrc (ou equivalente) antes do agente.
+        cmd.args(["-i", "-c", &format!("{program}; exec {} -i", quote(&shell))]);
+    } else {
+        cmd.arg("-i");
+    }
+    // Marca do terminal de onde o app foi aberto; aqui quem desenha é o xterm.js.
+    cmd.env_remove("VTE_VERSION");
+    for (key, value) in crate::shell_env::changes() {
+        match value {
+            Some(v) => cmd.env(key, v),
+            None => cmd.env_remove(key),
+        }
+    }
+    cmd
 }
 
 fn command_for(agent: &Agent, cwd: &Path, link: Option<&CanvasLink>) -> CommandBuilder {
-    let mut cmd = CommandBuilder::new("powershell.exe");
-    cmd.arg("-NoLogo");
-    if let Agent::Script(script) = agent {
-        // Sem -NoExit: o processo termina com o comando e o código de saída vai ao frontend.
-        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script.as_str()]);
-        cmd.cwd(cwd);
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        return cmd;
-    }
-    let program = match agent {
-        Agent::Script(_) => None,
-        Agent::Shell => None,
-        Agent::Claude => Some(match link {
-            Some(l) => format!("claude --mcp-config {}", ps_quote(&l.mcp_config.to_string_lossy())),
-            None => "claude".to_string(),
-        }),
-        Agent::Codex => Some("codex".to_string()),
+    let mut cmd = match agent {
+        Agent::Script(script) => shell_command(Some(script), None),
+        Agent::Shell => shell_command(None, None),
+        Agent::Claude => {
+            let program = match link {
+                Some(l) => format!("claude --mcp-config {}", quote(&l.mcp_config.to_string_lossy())),
+                None => "claude".to_string(),
+            };
+            shell_command(None, Some(&program))
+        }
+        Agent::Codex => shell_command(None, Some("codex")),
     };
     if let Some(l) = link {
         // Para scripts/CLIs futuras falarem com o canvas.
@@ -104,15 +142,53 @@ fn command_for(agent: &Agent, cwd: &Path, link: Option<&CanvasLink>) -> CommandB
         cmd.env("LOGSTUDIO_TOKEN", &l.token);
         cmd.env("LOGSTUDIO_TERMINAL_ID", &l.terminal_id);
     }
-    if let Some(program) = program {
-        // -NoExit: ao sair do agente, continua no PowerShell.
-        // Bypass (só neste processo): permite os atalhos .ps1 criados pelo npm.
-        cmd.args(["-NoExit", "-ExecutionPolicy", "Bypass", "-Command", program.as_str()]);
-    }
     cmd.cwd(cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd
+}
+
+/// Processos (pid, início) da sessão `sid`, lidos de /proc. O início distingue um pid reusado.
+#[cfg(unix)]
+fn session_processes(sid: i32) -> Vec<(i32, String)> {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| {
+            let pid: i32 = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            // O nome (entre parênteses) pode ter espaços: os campos contam a partir do último ")".
+            let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+            (fields.get(3)?.parse::<i32>().ok()? == sid).then(|| Some((pid, fields.get(19)?.to_string())))?
+        })
+        .collect()
+}
+
+/// Encerra tudo o que roda no terminal (ex.: o node aberto por `npm run dev`), e não só o
+/// shell: pede com SIGHUP, como ao fechar um terminal, e força o que sobrar.
+#[cfg(unix)]
+fn kill_session(session: &mut Session) {
+    let targets = session.pid.map(session_processes).unwrap_or_default();
+    let _ = session.killer.kill();
+    if targets.is_empty() {
+        return;
+    }
+    for (pid, _) in &targets {
+        // SAFETY: só envia um sinal a um processo da sessão deste terminal.
+        unsafe { libc::kill(*pid, libc::SIGHUP) };
+    }
+    let sid = session.pid;
+    std::thread::spawn(move || {
+        std::thread::sleep(KILL_GRACE);
+        let alive = sid.map(session_processes).unwrap_or_default();
+        for target in alive.iter().filter(|p| targets.contains(p)) {
+            unsafe { libc::kill(target.0, libc::SIGKILL) };
+        }
+    });
+}
+
+#[cfg(windows)]
+fn kill_session(session: &mut Session) {
+    let _ = session.killer.kill();
 }
 
 struct Session {
@@ -121,6 +197,9 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Pid do shell, que é também o id da sessão do terminal.
+    #[cfg(unix)]
+    pid: Option<i32>,
     /// Diretório em que o processo roda (o Windows não deixa excluir/mover uma pasta em uso).
     cwd: std::path::PathBuf,
 }
@@ -211,12 +290,15 @@ impl PtyManager {
                 master: pair.master,
                 writer,
                 killer: child.clone_killer(),
+                #[cfg(unix)]
+                pid: child.process_id().map(|p| p as i32),
                 cwd: cwd.to_path_buf(),
             },
         );
 
         // Leitura da saída → frontend.
         let out = channel.clone();
+        let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             let mut pending = Vec::new();
@@ -232,6 +314,7 @@ impl PtyManager {
                     }
                 }
             }
+            let _ = drained_tx.send(());
         });
 
         // Espera o processo terminar, avisa o frontend e libera a sessão.
@@ -244,6 +327,9 @@ impl PtyManager {
                     map.remove(&id); // fecha o PTY → a thread de leitura termina
                 }
             }
+            // O fim da saída chega antes do aviso de término (com limite: um processo deixado em
+            // segundo plano mantém o terminal aberto).
+            let _ = drained_rx.recv_timeout(DRAIN_TIMEOUT);
             let _ = channel.send(PtyEvent::Exit { code });
         });
 
@@ -276,7 +362,7 @@ impl PtyManager {
 
     pub fn kill(&self, id: &str) {
         if let Some(mut session) = lock(&self.sessions).remove(id) {
-            let _ = session.killer.kill();
+            kill_session(&mut session);
         }
     }
 
@@ -295,7 +381,7 @@ impl PtyManager {
         drained
             .into_iter()
             .map(|(id, mut session)| {
-                let _ = session.killer.kill();
+                kill_session(&mut session);
                 id
             })
             .collect()
@@ -304,7 +390,7 @@ impl PtyManager {
     pub fn kill_all(&self) {
         let drained: Vec<Session> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         for mut session in drained {
-            let _ = session.killer.kill();
+            kill_session(&mut session);
         }
     }
 }
@@ -316,9 +402,9 @@ mod tests {
     use std::time::Duration;
     use tauri::ipc::InvokeResponseBody;
 
-    /// Abre um PowerShell de verdade num PTY, executa um comando e confere a saída e o "exit".
+    /// Abre um shell de verdade num PTY, executa um comando e confere a saída e o "exit".
     #[test]
-    fn spawns_powershell_and_reports_output_and_exit() {
+    fn spawns_shell_and_reports_output_and_exit() {
         let (tx, rx) = mpsc::channel::<String>();
         let channel: Channel<PtyEvent> = Channel::new(move |body| {
             if let InvokeResponseBody::Json(json) = body {
@@ -333,6 +419,7 @@ mod tests {
         // O ConPTY pergunta a posição do cursor (ESC[6n) e espera a resposta —
         // no app quem responde é o xterm.js; aqui respondemos à mão.
         std::thread::sleep(Duration::from_millis(500));
+        #[cfg(windows)]
         manager.write("teste", "\x1b[1;1R").unwrap();
         std::thread::sleep(Duration::from_millis(1500));
         manager.write("teste", "echo LOGSTUDIO_$((20+22))\r").unwrap();
@@ -357,7 +444,7 @@ mod tests {
         assert!(manager.write("teste", "x").is_err(), "sessão deveria ter sido removida");
     }
 
-    /// Script: roda o comando sem ficar no PowerShell e devolve o código de saída.
+    /// Script: roda o comando sem ficar no shell e devolve o código de saída.
     #[test]
     fn script_runs_command_and_reports_exit_code() {
         let (tx, rx) = mpsc::channel::<String>();
@@ -368,9 +455,10 @@ mod tests {
             Ok(())
         });
         let manager = PtyManager::default();
-        let agent = Agent::parse("script", Some("Write-Output LOGSTUDIO_$((40+2)); exit 3".into())).unwrap();
+        let agent = Agent::parse("script", Some("echo LOGSTUDIO_$((40+2)); exit 3".into())).unwrap();
         manager.spawn("script".into(), agent, &std::env::temp_dir(), 100, 30, channel, None).unwrap();
         std::thread::sleep(Duration::from_millis(500));
+        #[cfg(windows)]
         let _ = manager.write("script", "\x1b[1;1R");
 
         let mut output = String::new();
@@ -388,6 +476,28 @@ mod tests {
         }
         assert!(output.contains("LOGSTUDIO_42"), "saída: {output}");
         assert_eq!(code, Some(3));
+    }
+
+    /// Encerrar mata também os filhos do script, mesmo os que ignoram o SIGHUP.
+    #[cfg(unix)]
+    #[test]
+    fn kill_ends_children_of_the_script() {
+        let manager = PtyManager::default();
+        let script = "(trap '' HUP; sleep 300) & sleep 300 & wait";
+        let agent = Agent::parse("script", Some(script.into())).unwrap();
+        manager.spawn("filhos".into(), agent, &std::env::temp_dir(), 80, 24, Channel::new(|_| Ok(())), None).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let sid = lock(&manager.sessions)["filhos"].pid.unwrap();
+        assert!(session_processes(sid).len() >= 3, "{:?}", session_processes(sid));
+        manager.kill("filhos");
+        std::thread::sleep(KILL_GRACE + Duration::from_millis(700));
+        assert!(session_processes(sid).is_empty(), "{:?}", session_processes(sid));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quotes_for_posix_shell() {
+        assert_eq!(quote("a'b c"), "'a'\\''b c'");
     }
 
     #[test]

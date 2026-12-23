@@ -6,7 +6,7 @@
 //! - Se esse arquivo não existe (layout antigo ou raiz nova), cria o espaço "Pessoal"
 //!   e move para dentro dele o que estava solto na raiz — uma única vez.
 
-use crate::workspace::{list_dirs, same_name, unique_name, validate_name, META_FILE};
+use crate::workspace::{list_dirs, same_item, same_name, unique_name, validate_name, META_FILE};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -158,7 +158,8 @@ pub fn rename(root: &Path, old: &str, raw_new: &str) -> Res<SpacesInfo> {
     if old == new {
         return info(root);
     }
-    if root.join(&new).exists() && !same_name(old, &new) {
+    let taken = spaces.iter().any(|s| s != old && same_name(s, &new));
+    if taken || (root.join(&new).exists() && !same_item(&root.join(old), &root.join(&new))) {
         return Err(format!("Já existe um espaço de trabalho chamado “{new}”."));
     }
     fs::rename(root.join(old), root.join(&new)).map_err(|e| format!("Não foi possível renomear: {e}"))?;

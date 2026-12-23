@@ -177,6 +177,12 @@ pub(crate) fn same_name(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
 
+/// Os dois caminhos são o mesmo item no disco? No Windows "Foo" e "foo" são; no Linux são
+/// dois itens, e renomear um para o outro substituiria uma pasta vazia.
+pub(crate) fn same_item(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Junta o que está no disco com a ordem/tipos salvos no metadado.
 fn build(dir: &Path, meta: &[MetaNode]) -> Vec<Node> {
     let mut remaining = list_dirs(dir);
@@ -184,7 +190,9 @@ fn build(dir: &Path, meta: &[MetaNode]) -> Vec<Node> {
 
     // 1) Itens conhecidos, na ordem salva (só os que ainda existem no disco).
     for m in meta {
-        if let Some(pos) = remaining.iter().position(|n| same_name(n, &m.name)) {
+        // Nome exato primeiro: no Linux podem existir "Foo" e "foo" juntos.
+        let exact = remaining.iter().position(|n| *n == m.name);
+        if let Some(pos) = exact.or_else(|| remaining.iter().position(|n| same_name(n, &m.name))) {
             let name = remaining.remove(pos);
             out.push(make_node(dir, name, m.kind, Some(m)));
         }
@@ -415,8 +423,12 @@ pub fn rename(root: &Path, id: &str, new_name: &str) -> Res<Vec<Node>> {
 
     let src = abs_path(root, id);
     let dst = src.with_file_name(&new_name);
-    // Só mudar maiúsculas/minúsculas é permitido (no Windows o destino "já existe").
-    if dst.exists() && !same_name(&current, &new_name) {
+    // Só mudar maiúsculas/minúsculas é permitido (no Windows o destino "já existe"). Nomes que
+    // só diferem nisso são recusados também no Linux: o projeto pode ir para o Windows.
+    let taken = list_dirs(src.parent().unwrap_or(root))
+        .iter()
+        .any(|n| *n != current && same_name(n, &new_name));
+    if taken || (dst.exists() && !same_item(&src, &dst)) {
         return Err(format!("Já existe um item chamado “{new_name}” aqui."));
     }
     fs::rename(&src, &dst).map_err(|e| format!("Não foi possível renomear: {e}"))?;

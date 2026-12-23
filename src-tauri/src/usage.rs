@@ -68,6 +68,13 @@ fn spawn_first(names: &[&str], args: &[&str]) -> Result<Child, Failure> {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
+        #[cfg(unix)]
+        for (key, value) in crate::shell_env::changes() {
+            match value {
+                Some(v) => cmd.env(key, v),
+                None => cmd.env_remove(key),
+            };
+        }
         match cmd.spawn() {
             Ok(child) => return Ok(child),
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
