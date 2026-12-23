@@ -157,6 +157,28 @@ export function useWorkspaceTree(
     [space, attempt],
   );
 
+  /** Importação em andamento (null = nenhuma). `total` = 0 enquanto lista os arquivos. */
+  const [importing, setImporting] = useState<{ name: string; done: number; total: number } | null>(null);
+
+  /** Copia a pasta `source` para o espaço como projeto novo e o abre. */
+  const importFolder = useCallback(
+    async (parentId: string | null, source: string) => {
+      if (!space) return;
+      setImporting({ name: source.split(/[\\/]/).filter(Boolean).pop() ?? source, done: 0, total: 0 });
+      const unlisten = await api.onImportProgress((p) => setImporting((cur) => cur && { ...cur, ...p }));
+      const r = await attempt(space, api.importFolder(space, parentId, source));
+      unlisten();
+      setImporting(null);
+      if (!r) return;
+      setTree(setActiveLocal(r.tree, r.id));
+      void attempt(space, api.setActiveProject(space, r.id));
+      if (r.skipped > 0) {
+        onErrorRef.current(`Projeto importado, mas ${r.skipped} link(s) da pasta não puderam ser copiados.`);
+      }
+    },
+    [space, attempt],
+  );
+
   /** Coloca o nome do item em modo de edição inline. */
   const startRename = useCallback((id: string) => setEditingId(id), []);
 
@@ -254,6 +276,8 @@ export function useWorkspaceTree(
     editingId,
     createFolder,
     createProject,
+    importing,
+    importFolder,
     startRename,
     rename,
     toggleFolder,

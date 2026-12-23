@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ClipboardCopy,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Pencil,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { usePresence } from "../hooks/usePresence";
 import { api } from "../lib/api";
 import { useSpaces } from "../hooks/useSpaces";
@@ -38,7 +40,7 @@ import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { NameModal } from "./NameModal";
 import { ProjectWheel, touchRecentProject } from "./ProjectWheel";
 import { WorkspaceTree } from "./WorkspaceTree";
-import { FILE_MANAGER, TRASH } from "../lib/platform";
+import { FILE_MANAGER, isWindows, TRASH } from "../lib/platform";
 
 // Limites de largura da sidebar (px)
 const SIDEBAR_MIN = 240;
@@ -97,6 +99,8 @@ export function Sidebar({
     editingId,
     createFolder,
     createProject,
+    importing,
+    importFolder,
     startRename,
     rename,
     toggleFolder,
@@ -152,13 +156,13 @@ export function Sidebar({
   const listRef = useRef<HTMLElement>(null);
   const drag = useTreeDrag(listRef, moveNode);
 
-  /** Copia o caminho completo da pasta/projeto no disco (raiz\espaço\Pasta\Projeto). */
+  /** Copia o caminho completo da pasta/projeto no disco (raiz/espaço/Pasta/Projeto). */
   const copyPath = async (id: string) => {
     const space = spaces.current;
     if (!space) return;
     try {
       const { projectsRoot } = await api.getSettings();
-      const path = [projectsRoot.replace(/[\\/]+$/, ""), space, ...id.split("/")].join("\\");
+      const path = [projectsRoot.replace(/[\\/]+$/, ""), space, ...id.split("/")].join(isWindows ? "\\" : "/");
       // Com espaço (ou outro caractere especial do terminal): entre aspas, para colar e usar direto.
       await navigator.clipboard.writeText(/[\s&()^;,'`$]/.test(path) ? `"${path}"` : path);
     } catch (e) {
@@ -184,6 +188,22 @@ export function Sidebar({
   const newProject = (parent: string | null) => {
     setQuery("");
     void createProject(parent);
+  };
+
+  /** Escolhe uma pasta do disco e a copia para o espaço como projeto. */
+  const pickAndImport = async (parent: string | null) => {
+    if (importing) {
+      toast.show("Já há uma importação em andamento.");
+      return;
+    }
+    try {
+      const picked = await openFileDialog({ directory: true, multiple: false, title: "Escolha a pasta para importar" });
+      if (typeof picked !== "string") return; // cancelado
+      setQuery("");
+      await importFolder(parent, picked);
+    } catch (e) {
+      toast.show(String(e));
+    }
   };
 
   // ---- Confirmação de exclusão (itens e espaços) ----
@@ -244,6 +264,7 @@ export function Sidebar({
   const sidebarMenu: ContextMenuItem[] = [
     { label: "Nova pasta", icon: FolderPlus, onSelect: () => newFolder(null) },
     { label: "Novo projeto", icon: SquarePlus, onSelect: () => newProject(null) },
+    { label: "Importar pasta…", icon: FolderInput, onSelect: () => void pickAndImport(null) },
   ];
 
   // Menu do seletor de espaço de trabalho
@@ -402,6 +423,7 @@ export function Sidebar({
                 { label: "Copiar caminho", icon: ClipboardCopy, onSelect: () => void copyPath(f.id) },
                 { label: "Nova pasta", icon: FolderPlus, divider: true, onSelect: () => newFolder(f.id) },
                 { label: "Novo projeto", icon: SquarePlus, onSelect: () => newProject(f.id) },
+                { label: "Importar pasta…", icon: FolderInput, onSelect: () => void pickAndImport(f.id) },
                 { label: `Abrir no ${FILE_MANAGER}`, icon: FolderOpen, divider: true, onSelect: () => openInExplorer(f.id) },
                 { label: "Renomear", icon: Pencil, onSelect: () => startRename(f.id) },
                 { label: "Arquivar", icon: Archive, onSelect: () => void archiveNode(f.id) },
@@ -482,6 +504,25 @@ export function Sidebar({
             </div>,
             document.body,
           )}
+
+        {importing && (
+          <div className="import-status" role="status">
+            <div className="import-status-row">
+              <span className="import-status-name" title={importing.name}>
+                Importando “{importing.name}”
+              </span>
+              <button title="Cancelar importação" onClick={() => void api.importCancel()}>
+                Cancelar
+              </button>
+            </div>
+            <progress max={importing.total || undefined} value={importing.total ? importing.done : undefined} />
+            <span className="import-status-count">
+              {importing.total
+                ? `${importing.done.toLocaleString("pt-BR")} de ${importing.total.toLocaleString("pt-BR")} itens`
+                : "Listando arquivos…"}
+            </span>
+          </div>
+        )}
 
         <footer className="sidebar-footer">
           <button className="new-group" onClick={onNewGroup}>

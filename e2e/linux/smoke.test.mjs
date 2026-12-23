@@ -2,7 +2,7 @@
 // Cada teste abre o seu app, com pastas próprias. Em sequência: na mesma tela, uma janela tiraria
 // o foco da outra.
 import assert from "node:assert/strict";
-import { readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { KEY, openApp, sleep } from "./driver.mjs";
@@ -89,6 +89,57 @@ describe("Linux", { concurrency: 1 }, () => {
     await app.type(file + KEY.enter);
     await app.until("página", () => app.box("iframe"));
     assert.match(await app.js(`() => document.querySelector("iframe").src`), /\/pagina\.html$/);
+  });
+
+  appTest("importar pasta copia para o espaço, mostra o andamento e abre o projeto", async (app) => {
+    const source = join(app.root, "..", "fora", "Meu Site");
+    mkdirSync(join(source, "src"), { recursive: true });
+    writeFileSync(join(source, "src", "index.txt"), "conteúdo");
+    for (let i = 0; i < 4000; i++) writeFileSync(join(source, "src", `${i}.txt`), "x");
+
+    await app.newProject("Outro");
+    await app.answerDialog(source);
+    await app.js(`() => {
+      window.__seen = [];
+      new MutationObserver(() => {
+        const el = document.querySelector(".import-status");
+        if (el) window.__seen.push(el.textContent);
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }`);
+    await app.sidebarMenu("Importar pasta…");
+    await app.until("projeto importado", () => app.box("aside *", "Meu Site"));
+    await app.until("fim do andamento", async () => !(await app.box(".import-status")));
+    assert.match((await app.js("() => window.__seen")).join("|"), /Importando “Meu Site”/);
+
+    const space = join(app.root, readdirSync(app.root).find((n) => statSync(join(app.root, n)).isDirectory()));
+    assert.equal(readFileSync(join(space, "Meu Site", "src", "index.txt"), "utf8"), "conteúdo");
+    assert.equal(readdirSync(join(space, "Meu Site", "src")).length, 4001);
+    assert.ok(existsSync(join(source, "src", "index.txt")), "a pasta original continua no lugar");
+    assert.deepEqual(readdirSync(space).filter((n) => n.startsWith(".logstudio-importando-")), []);
+    const saved = () => JSON.parse(readFileSync(join(space, ".logstudio.json"), "utf8")).nodes.find((n) => n.name === "Meu Site");
+    await app.until("projeto aberto", () => saved()?.kind === "project" && saved().active);
+  });
+
+  appTest("cancelar a importação não deixa nada no espaço", async (app) => {
+    const source = join(app.root, "..", "Grande");
+    for (let d = 0; d < 40; d++) {
+      mkdirSync(join(source, `${d}`), { recursive: true });
+      for (let i = 0; i < 1000; i++) writeFileSync(join(source, `${d}`, `${i}.txt`), "x");
+    }
+    await app.newProject("Outro");
+    await app.answerDialog(source);
+    await app.sidebarMenu("Importar pasta…");
+    // Pelo evento, assim que aparecer: a cópia é rápida demais para mirar com o mouse.
+    await app.js(`() => {
+      const cancel = () => document.querySelector('[title="Cancelar importação"]')?.click();
+      new MutationObserver(cancel).observe(document.body, { childList: true, subtree: true });
+      cancel();
+    }`);
+    await app.until("fim do andamento", async () => !(await app.box(".import-status")));
+    await sleep(300);
+    const space = join(app.root, readdirSync(app.root).find((n) => statSync(join(app.root, n)).isDirectory()));
+    assert.deepEqual(readdirSync(space).sort(), [".logstudio.json", "Outro"]);
+    assert.equal(await app.box(".toast"), null, "cancelar não é erro");
   });
 
   appTest("imagem colada vira janela e o quadro desenha", async (app) => {

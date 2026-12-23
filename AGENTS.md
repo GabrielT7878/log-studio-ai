@@ -58,6 +58,7 @@ src/                       Frontend (React)
 src-tauri/                 Backend (Rust)
   src/lib.rs               Registro de plugins, estado e TODOS os #[tauri::command]
   src/workspace.rs         Árvore de pastas/projetos + `.logstudio.json` do espaço
+  src/import.rs            Importar pasta de fora como projeto (cópia em pasta temporária oculta)
   src/spaces.rs            Espaços de trabalho (`.logstudio-workspaces.json` na raiz)
   src/settings.rs          Configurações (`<app_config_dir>/settings.json`)
   src/pty.rs               Terminais reais (ConPTY/PTY) — guarda o cwd de cada sessão

@@ -83,7 +83,8 @@ pub fn now_secs() -> i64 {
 }
 
 fn skipped_dir(name: &str) -> bool {
-    SKIP_DIRS.iter().any(|d| d.eq_ignore_ascii_case(name))
+    // (a cópia de uma importação em andamento também não entra)
+    SKIP_DIRS.iter().any(|d| d.eq_ignore_ascii_case(name)) || name.starts_with(crate::import::TMP_PREFIX)
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
