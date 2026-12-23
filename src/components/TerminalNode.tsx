@@ -13,6 +13,7 @@ import {
 } from "../lib/canvasNodes";
 import { dragPointer } from "../lib/dragPointer";
 import * as terminals from "../lib/terminals";
+import { isWindows } from "../lib/platform";
 
 /** px de roda acumulados para mudar 1 ponto da fonte (igual à nota). */
 const WHEEL_STEP = 60;
@@ -33,10 +34,10 @@ interface Props {
   onTitleDone: (id: string, title: string | null) => void;
 }
 
-/** "..\Pai\Projeto" a partir do espaço + id do projeto. */
+/** "..\Pai\Projeto" (Linux: "../Pai/Projeto") a partir do espaço + id do projeto. */
 function shortPath(space: string, projectId: string) {
   const parts = [space, ...projectId.split("/")];
-  return `..\\${parts.slice(-2).join("\\")}`;
+  return ["..", ...parts.slice(-2)].join(isWindows ? "\\" : "/");
 }
 
 export function TerminalNode({

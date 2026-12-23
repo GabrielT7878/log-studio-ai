@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "e2e:build": "tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json",
-    "e2e": "playwright test -c e2e"
+    "e2e": "playwright test -c e2e",
+    "e2e:linux": "e2e/linux/headless.sh node --test e2e/linux/smoke.test.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

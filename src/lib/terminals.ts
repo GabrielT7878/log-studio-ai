@@ -11,6 +11,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type PtyEvent } from "./api";
 import type { AgentKind } from "./canvasNodes";
+import { isWindows } from "./platform";
 
 const BASE_FONT_SIZE = 13;
 const MIN_FONT_SIZE = 4;
@@ -117,6 +118,14 @@ function createSession(id: string, target: TerminalTarget): Session {
   term.loadAddon(fit);
   // URLs escritas como texto (https://...).
   term.loadAddon(new WebLinksAddon(openLink));
+  // Linux: Ctrl+Shift+C copia, como nos terminais do sistema (Ctrl+Shift+V já cola sozinho).
+  // No Windows o PowerShell cuida disso com Ctrl+C/V.
+  term.attachCustomKeyEventHandler((e) => {
+    if (isWindows || e.code !== "KeyC" || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
+    e.preventDefault();
+    if (e.type === "keydown" && term.hasSelection()) document.execCommand("copy");
+    return false;
+  });
   const host = document.createElement("div");
   host.className = "term-host";
 
