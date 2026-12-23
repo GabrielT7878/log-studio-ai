@@ -15,21 +15,42 @@ export interface BackupStatus {
   auto: boolean;
   /** Segundos desde 1970. */
   lastBackupAt: number | null;
+  /** Última verificação do conteúdo (segundos desde 1970). */
+  lastVerifiedAt: number | null;
   running: boolean;
+  /** O que está rodando é só a verificação. */
+  verifying: boolean;
   /** O último backup foi interrompido: fazer um agora. */
   needsRecovery: boolean;
 }
 
-/** Um backup (.zip) da pasta de backups. */
+/** Um backup da pasta de backups (versão, ou .zip das versões antigas do app). */
 export interface BackupInfo {
   file: string;
+  /** Tamanho do conteúdo (ou do .zip). */
   size: number;
+  /** Quanto conteúdo novo gravou no disco ao ser feito (null = .zip). */
+  added: number | null;
   /** Segundos desde 1970. */
   createdAt: number;
   spaces: string[];
   files: number;
   /** Arquivos que não puderam ser lidos (travados por outro programa). */
   skipped: string[];
+}
+
+export interface BackupRestored {
+  path: string;
+  /** Arquivos danificados no backup, que ficaram de fora. */
+  damaged: string[];
+}
+
+export interface BackupChecked {
+  objects: number;
+  /** Danificados e regravados a partir do original. */
+  repaired: number;
+  /** Danificados sem conserto. */
+  damaged: string[];
 }
 
 export interface BackupProgress {
@@ -124,8 +145,12 @@ export const api = {
   backupCancel: () => invoke<void>("backup_cancel"),
   backupList: () => invoke<BackupInfo[]>("backup_list"),
   backupHasChanges: () => invoke<boolean>("backup_has_changes"),
-  /** Restaura numa pasta nova ao lado da raiz; devolve o caminho dela. */
-  backupRestore: (file: string) => invoke<string>("backup_restore", { file }),
+  /** Restaura numa pasta nova ao lado da raiz. */
+  backupRestore: (file: string) => invoke<BackupRestored>("backup_restore", { file }),
+  /** Exporta um backup como .zip em `target`. */
+  backupExport: (file: string, target: string) => invoke<void>("backup_export", { file, target }),
+  /** Confere o conteúdo guardado e conserta o que der. */
+  backupVerify: () => invoke<BackupChecked>("backup_verify"),
   setBackupSettings: (changes: { auto?: boolean; dir?: string }) =>
     invoke<BackupStatus>("set_backup_settings", changes),
   onBackupProgress: (cb: (p: BackupProgress) => void): Promise<UnlistenFn> =>

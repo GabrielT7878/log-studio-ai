@@ -87,6 +87,7 @@ export async function openApp(port) {
       `(s, t) => {
         const el = [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length && (t === null || e.textContent.trim() === t)).pop();
         if (!el) return null;
+        if (el.closest(".st-content")) el.scrollIntoView({ block: "nearest" });
         const r = el.getBoundingClientRect();
         return { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 };
       }`,
@@ -103,7 +104,14 @@ export async function openApp(port) {
     }
   };
   const clickOn = async (selector, text) => {
-    const b = await until(`${selector} ${text ?? ""}`, () => box(selector, text));
+    // Espera parar no lugar: janelas abrem com animação e o conteúdo carrega depois.
+    let last = null;
+    const b = await until(`${selector} ${text ?? ""}`, async () => {
+      const now = await box(selector, text);
+      const still = now && last && now.cx === last.cx && now.cy === last.cy;
+      last = now;
+      return still && now;
+    });
     await click(b.cx, b.cy);
   };
 
@@ -134,7 +142,7 @@ export async function openApp(port) {
       `(path) => {
         const real = window.fetch;
         window.fetch = (url, init) =>
-          decodeURIComponent(String(url)).includes("plugin:dialog|open")
+          /plugin:dialog\\|(open|save)/.test(decodeURIComponent(String(url)))
             ? Promise.resolve(new Response(JSON.stringify(path), { headers: { "Content-Type": "application/json", "Tauri-Response": "ok" } }))
             : real(url, init);
       }`,

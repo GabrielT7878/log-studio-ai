@@ -58,6 +58,8 @@ src/                       Frontend (React)
 src-tauri/                 Backend (Rust)
   src/lib.rs               Registro de plugins, estado e TODOS os #[tauri::command]
   src/workspace.rs         Árvore de pastas/projetos + `.logstudio.json` do espaço
+  src/backup.rs            Backup em versões (lista de arquivos por momento), retenção, exportar, restaurar
+  src/backup_store.rs      Conteúdo dos backups: cada arquivo uma vez só, com o hash como nome
   src/import.rs            Importar pasta de fora como projeto (cópia em pasta temporária oculta)
   src/spaces.rs            Espaços de trabalho (`.logstudio-workspaces.json` na raiz)
   src/settings.rs          Configurações (`<app_config_dir>/settings.json`)
@@ -82,6 +84,8 @@ e2e/linux/                 Testes no Linux (WebKitWebDriver, numa tela invisíve
 - `<raiz>/.logstudio-workspaces.json`: ordem dos espaços e o último aberto.
 - `<raiz>/<espaço>/.logstudio.json`: árvore do espaço (ordem, cores, expandido, projeto
   aberto) **e as janelas (`canvas`) e a vista (`view`) de cada projeto**.
+- Backups (`~/LogStudio/Backups`): `versoes/*.json` (caminho → hash) e `objetos/` (conteúdo em
+  gzip). Só `prune` apaga de `objetos/`, e nunca se alguma versão estiver ilegível.
 - `<projeto>/.logstudio/{imagens,anexos,quadros}/`: arquivos das janelas.
 
 Os ids de pastas/projetos são **caminhos** (`"Pasta/Projeto"`). Renomear ou mover muda o id.
@@ -93,7 +97,7 @@ Os ids de pastas/projetos são **caminhos** (`"Pasta/Projeto"`). Renomear ou mov
   `space` + `id` do projeto + caminho relativo, resolve com `workspace::path_of`/`spaces::dir_of`
   e valida que o resultado fica dentro do projeto (ver `files.rs`).
 - A ponte MCP só escuta em `127.0.0.1` e exige o token Bearer de cada terminal.
-- Exclusões vão para a **Lixeira** (`trash`), nunca apagam direto. Pastas: use
+- Exclusões vão para a **Lixeira** (`trash`), nunca apagam direto (exceção: a retenção dos backups). Pastas: use
   `workspace::trash_dir` (encerra antes os terminais com `pty.kill_under`, tenta de novo e
   dá erro claro se outro programa estiver usando a pasta).
 

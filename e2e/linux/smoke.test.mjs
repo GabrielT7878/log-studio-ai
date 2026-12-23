@@ -2,6 +2,7 @@
 // Cada teste abre o seu app, com pastas próprias. Em sequência: na mesma tela, uma janela tiraria
 // o foco da outra.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -140,6 +141,44 @@ describe("Linux", { concurrency: 1 }, () => {
     const space = join(app.root, readdirSync(app.root).find((n) => statSync(join(app.root, n)).isDirectory()));
     assert.deepEqual(readdirSync(space).sort(), [".logstudio.json", "Outro"]);
     assert.equal(await app.box(".toast"), null, "cancelar não é erro");
+  });
+
+  appTest("backup guarda só o que mudou, exporta, verifica e restaura", async (app) => {
+    await app.newProject("Dados");
+    const space = join(app.root, readdirSync(app.root).find((n) => statSync(join(app.root, n)).isDirectory()));
+    const photo = join(space, "Dados", ".logstudio", "imagens", "foto.bin");
+    mkdirSync(join(photo, ".."), { recursive: true });
+    writeFileSync(photo, randomBytes(400_000));
+
+    const button = (text) => app.clickOn(".st-modal button", text);
+    const okText = () => app.js(`() => document.querySelector(".st-ok")?.textContent ?? ""`);
+    await app.clickOn('aside [title="Configurações"]');
+    await button("Fazer backup agora");
+    await app.until("primeiro backup", async () => /Backup concluído.* KB a mais/.test(await okText()));
+    await sleep(1100); // outro segundo, outro nome
+    await button("Fazer backup agora");
+    await app.until("segundo backup", async () => /concluído.*(nada mudou|\D[0-9]{1,3} B a mais)/.test(await okText()));
+    const backups = join(app.root, "..", "backups");
+    // Mesma hora: a retenção guarda só o mais novo, que continua completo.
+    assert.equal(readdirSync(join(backups, "versoes")).length, 1);
+
+    await button("Verificar");
+    await app.until("verificação", async () => /Tudo certo/.test(await okText()));
+
+    const zip = join(app.root, "..", "copia.zip");
+    await app.answerDialog(zip);
+    await button("Exportar .zip…");
+    await app.until("exportação", async () => /exportado/.test(await okText()));
+    assert.equal(readFileSync(zip).subarray(0, 2).toString(), "PK");
+
+    await button("Restaurar…");
+    await button("Restaurar");
+    const restored = await app.until("restauração", () => app.js(`() => document.querySelector(".st-restored")?.title`));
+    assert.deepEqual(readFileSync(join(restored, "Pessoal", "Dados", ".logstudio", "imagens", "foto.bin")), readFileSync(photo));
+    if (process.env.LOGSTUDIO_E2E_SHOTS) {
+      await app.js(`() => document.querySelector(".st-backups").scrollIntoView({ block: "end" })`);
+      await app.screenshot("backup");
+    }
   });
 
   appTest("imagem colada vira janela e o quadro desenha", async (app) => {

@@ -11,7 +11,7 @@ import {
   Waypoints,
   X,
 } from "lucide-react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { getVersion } from "@tauri-apps/api/app";
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { api, type BackupInfo, type BackupProgress, type BackupStatus, type ReleaseInfo } from "../lib/api";
@@ -174,6 +174,8 @@ function BackupSection() {
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [progress, setProgress] = useState<BackupProgress | null>(null);
   const [running, setRunning] = useState(false);
+  /** O que está rodando agora, para o texto do botão certo. */
+  const [task, setTask] = useState<"backup" | "verify" | "export" | "restore" | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [restoredTo, setRestoredTo] = useState<string | null>(null);
@@ -218,30 +220,71 @@ function BackupSection() {
 
   const setAuto = (auto: boolean) => guard(async () => setStatus(await api.setBackupSettings({ auto })));
 
-  const backupNow = () =>
+  /** Roda uma tarefa de backup (uma por vez), mostrando o andamento. */
+  const run = (kind: NonNullable<typeof task>, fn: () => Promise<void>) =>
     guard(async () => {
       setMessage(null);
       setRestoredTo(null);
       setProgress(null);
       setRunning(true);
+      setTask(kind);
       try {
-        await flushCanvas(); // salva o canvas aberto antes de copiar os arquivos
-        const info = await api.backupCreate();
-        const skipped = info.skipped.length ? ` ${info.skipped.length} arquivo(s) em uso ficaram de fora.` : "";
-        setMessage(`Backup concluído: ${info.files} arquivo(s), ${fmtSize(info.size)}.${skipped}`);
+        await fn();
       } finally {
         setRunning(false);
+        setTask(null);
         setProgress(null);
         await refresh();
       }
     });
 
-  const restore = (file: string) =>
-    guard(async () => {
-      setConfirming(null);
-      setMessage(null);
-      setRestoredTo(await api.backupRestore(file));
+  const backupNow = () =>
+    run("backup", async () => {
+      await flushCanvas(); // salva o canvas aberto antes de copiar os arquivos
+      const info = await api.backupCreate();
+      const skipped = info.skipped.length ? ` ${info.skipped.length} arquivo(s) em uso ficaram de fora.` : "";
+      const added = info.added ? `${fmtSize(info.added)} a mais no disco` : "nada mudou desde o anterior";
+      setMessage(`Backup concluído: ${info.files} arquivo(s), ${added}.${skipped}`);
     });
+
+  const verify = () =>
+    run("verify", async () => {
+      const r = await api.backupVerify();
+      const repaired = r.repaired ? ` ${r.repaired} estavam danificados e foram consertados.` : "";
+      if (r.damaged.length) {
+        const names = r.damaged.slice(0, 5).join(", ") + (r.damaged.length > 5 ? "…" : "");
+        setError(`${r.damaged.length} arquivo(s) dos backups estão danificados e sem conserto: ${names}`);
+        if (repaired) setMessage(repaired.trim());
+      } else {
+        setMessage(`Backups verificados: ${r.objects} conteúdo(s) conferidos.${repaired || " Tudo certo."}`);
+      }
+    });
+
+  const exportZip = (file: string) =>
+    guard(async () => {
+      const name = file.replace(/\.(json|zip)$/, ".zip");
+      const target = await save({
+        defaultPath: name,
+        title: "Exportar backup",
+        filters: [{ name: "Arquivo zip", extensions: ["zip"] }],
+      });
+      if (!target) return; // cancelado
+      await run("export", async () => {
+        await api.backupExport(file, target);
+        setMessage(`Backup exportado para: ${target}`);
+      });
+    });
+
+  const restore = (file: string) => {
+    setConfirming(null);
+    return run("restore", async () => {
+      const r = await api.backupRestore(file);
+      setRestoredTo(r.path);
+      if (r.damaged.length) {
+        setError(`${r.damaged.length} arquivo(s) danificados no backup ficaram de fora: ${r.damaged.slice(0, 5).join(", ")}`);
+      }
+    });
+  };
 
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
@@ -249,7 +292,7 @@ function BackupSection() {
     <Section title="BACKUP">
       <Row
         title="Pasta dos backups"
-        desc="Cada backup é um .zip com os espaços, as pastas dos projetos e os canvas (notas, imagens, anexos e quadros). Os demais arquivos dos projetos não entram."
+        desc="Cada backup guarda os espaços, as pastas dos projetos e os canvas (notas, imagens, anexos e quadros), e só ocupa espaço com o que mudou. Os demais arquivos dos projetos não entram."
         control={
           <div className="st-path">
             <span className="st-path-text" title={status?.dir}>
@@ -274,7 +317,18 @@ function BackupSection() {
         desc={status?.lastBackupAt ? `Último backup: ${fmtDate(status.lastBackupAt)}` : "Nenhum backup feito ainda."}
         control={
           <button className="st-btn" onClick={backupNow} disabled={running}>
-            {running ? "Fazendo backup…" : "Fazer backup agora"}
+            {running && (task ?? "backup") === "backup" ? "Fazendo backup…" : "Fazer backup agora"}
+          </button>
+        }
+      />
+      <Row
+        title="Verificar backups"
+        desc={`Confere se o conteúdo guardado está íntegro; com o automático ligado, roda toda semana. ${
+          status?.lastVerifiedAt ? `Última verificação: ${fmtDate(status.lastVerifiedAt)}.` : "Ainda não verificado."
+        }`}
+        control={
+          <button className="st-btn" onClick={verify} disabled={running || !backups.length}>
+            {task === "verify" ? "Verificando…" : "Verificar"}
           </button>
         }
       />
@@ -299,7 +353,8 @@ function BackupSection() {
               <div className="st-backup-text">
                 <span className="st-backup-date">{fmtDate(b.createdAt)}</span>
                 <span className="st-backup-meta">
-                  {fmtSize(b.size)} · {b.files} arquivo(s) · {b.spaces.length} espaço(s)
+                  {fmtSize(b.size)}
+                  {b.added === null ? " (.zip)" : b.added > 0 && ` (${fmtSize(b.added)} novos)`} · {b.files} arquivo(s) · {b.spaces.length} espaço(s)
                   {b.skipped.length > 0 && ` · ${b.skipped.length} em uso, fora do backup`}
                 </span>
               </div>
@@ -314,9 +369,14 @@ function BackupSection() {
                   </button>
                 </div>
               ) : (
-                <button className="st-btn" onClick={() => setConfirming(b.file)}>
-                  Restaurar…
-                </button>
+                <div className="st-backup-confirm">
+                  <button className="st-btn st-btn-ghost" onClick={() => exportZip(b.file)} disabled={running}>
+                    Exportar .zip…
+                  </button>
+                  <button className="st-btn" onClick={() => setConfirming(b.file)} disabled={running}>
+                    Restaurar…
+                  </button>
+                </div>
               )}
             </li>
           ))}

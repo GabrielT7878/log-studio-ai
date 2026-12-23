@@ -28,6 +28,9 @@ pub struct BackupSettings {
     /// Último backup concluído (segundos desde 1970).
     #[serde(default)]
     pub last_backup_at: Option<i64>,
+    /// Última verificação do conteúdo dos backups (segundos desde 1970).
+    #[serde(default)]
+    pub last_verified_at: Option<i64>,
 }
 
 fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
