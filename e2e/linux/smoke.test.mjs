@@ -103,6 +103,26 @@ describe("Linux", { concurrency: 1 }, () => {
     assert.match(await termText(app), /^saida_2$/m);
   });
 
+  appTest("script rodando reinicia pelo botão da janela", async (app) => {
+    await app.newProject("Reiniciar");
+    await app.useTool("Script");
+    await app.until("campo do comando", () => app.box(".sc-editor-input"));
+    await app.type("echo pid_$$_; sleep 50");
+    await app.clickOn("button", "Salvar");
+    assert.ok(!(await app.box('.sc-node [title="Reiniciar"]')), "parado, só tem o Executar");
+    await app.clickOn('.sc-node [title="Executar"]');
+    const pid = async () => /^pid_(\d+)_$/m.exec(await termText(app))?.[1];
+    const first = await app.until("primeiro processo", pid);
+    await app.clickOn('.sc-node [title="Reiniciar"]');
+    await app.until("outro processo", async () => {
+      const now = await pid();
+      return now && now !== first;
+    });
+    await app.until("fim do processo antigo", () => !existsSync(`/proc/${first}`));
+    assert.ok(await app.box(".sc-node.sc-running"));
+    if (process.env.LOGSTUDIO_E2E_SHOTS) await app.screenshot("script-reiniciar");
+  });
+
   appTest("Portal abre um HTML do projeto pelo caminho absoluto", async (app) => {
     await app.newProject("Portal");
     const space = readdirSync(app.root).find((n) => statSync(join(app.root, n)).isDirectory());

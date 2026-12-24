@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Play, ShieldAlert, Square } from "lucide-react";
+import { ChevronDown, ChevronUp, Play, RotateCw, ShieldAlert, Square } from "lucide-react";
 import { ResizeHandles, startNodeResize, type ResizeDir } from "./ResizeHandles";
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import {
@@ -155,6 +155,11 @@ export function ScriptNode({
             {node.command.trim() ? node.command.split("\n")[0] : "sem comando"}
           </span>
         </div>
+        {running && !pendingApproval && (
+          <button className="sc-btn" title="Reiniciar" onClick={() => onAction(node.id, "run")}>
+            <RotateCw size={14} />
+          </button>
+        )}
         {mainButton}
         <button
           className="sc-btn"
