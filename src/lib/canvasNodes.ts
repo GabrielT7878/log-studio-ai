@@ -183,7 +183,20 @@ export interface ScriptNodeData {
   h: number;
 }
 
+/** Kanban do projeto. As tarefas ficam em `.logstudio/tarefas.json` (lib/tasks.ts), não na janela. */
+export interface TasksNodeData {
+  id: string;
+  type: "tasks";
+  /** Janelas conectadas compartilham o mesmo id de grupo (movem juntas). */
+  group?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export type CanvasNodeData =
+  | TasksNodeData
   | ScriptNodeData
   | BoardNodeData
   | AttachmentNodeData
@@ -342,7 +355,7 @@ const relPath = (v: unknown, fallback: string) =>
 // Anexo
 export const ATTACHMENT_MIN_W = 220;
 export const ATTACHMENT_MIN_H = 110;
-const ATTACHMENT_FILE = /^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9]{1,10})?$/;
+export const ATTACHMENT_FILE = /^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9]{1,10})?$/;
 
 // Portal
 export const PORTAL_MIN_W = 360;
@@ -380,6 +393,12 @@ export const SCRIPT_DEFAULT_TITLE = "Script";
 /** Igual ao limite do backend (pty.rs). */
 export const SCRIPT_MAX = 4000;
 
+// Tarefas
+export const TASKS_MIN_W = 360;
+export const TASKS_MIN_H = 260;
+export const TASKS_DEFAULT_W = 880;
+export const TASKS_DEFAULT_H = 470;
+
 /** Tira o grupo de quem ficou sozinho nele. */
 export function normalizeGroups(list: CanvasNodeData[]): CanvasNodeData[] {
   const count = new Map<string, number>();
@@ -395,6 +414,7 @@ export function normalizeGroups(list: CanvasNodeData[]): CanvasNodeData[] {
 export function minSize(type: CanvasNodeData["type"]) {
   if (type === "script") return { w: SCRIPT_MIN_W, h: SCRIPT_COLLAPSED_H };
   if (type === "board") return { w: BOARD_MIN_W, h: BOARD_MIN_H };
+  if (type === "tasks") return { w: TASKS_MIN_W, h: TASKS_MIN_H };
   if (type === "portal") return { w: PORTAL_MIN_W, h: PORTAL_MIN_H };
   if (type === "attachment") return { w: ATTACHMENT_MIN_W, h: ATTACHMENT_MIN_H };
   if (type === "image") return { w: IMAGE_MIN, h: IMAGE_MIN };
@@ -518,6 +538,9 @@ export function sanitizeNodes(raw: unknown): CanvasNodeData[] {
           h: Math.max(BOARD_MIN_H, o.h),
         },
       ];
+    }
+    if (o.type === "tasks") {
+      return [{ id: o.id, type: "tasks", ...box, w: Math.max(TASKS_MIN_W, o.w), h: Math.max(TASKS_MIN_H, o.h) }];
     }
     if (o.type === "portal") {
       const url = typeof o.url === "string" && /^https?:\/\//i.test(o.url) && o.url.length <= 4000 ? o.url : "";

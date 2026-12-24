@@ -271,6 +271,58 @@ export function kill(id: string) {
   listeners.delete(id);
 }
 
+// ---------------- Prompt para o Claude Code ----------------
+
+const PROMPT_READY_MS = 45_000;
+const PROMPT_ECHO_MS = 5_000;
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
+/**
+ * Cola `text` no Claude Code do terminal `id` e aperta Enter. Espera ele abrir (e o reinicia, se
+ * tinha terminado). Só aperta Enter depois de ver o texto na tela: com um pedido de permissão
+ * aberto, por exemplo, o Enter responderia ao pedido. Devolve false se não deu para confirmar.
+ */
+export async function sendPrompt(id: string, text: string): Promise<boolean> {
+  const first = sessions.get(id);
+  if (first && first.generation > 0 && !first.running) restart(id);
+
+  const start = Date.now();
+  let s: Session | undefined;
+  let waited = false;
+  for (;;) {
+    s = sessions.get(id);
+    const age = Date.now() - start;
+    if (s && s.generation > 0 && !s.running) throw new Error("O Claude Code foi encerrado antes de receber o prompt.");
+    // Pronto = pediu para receber colagens marcadas. O ConPTY antigo não repassa esse pedido.
+    if (s?.running && (s.term.modes.bracketedPasteMode || (isWindows && age > 8000 && readLines(id, 1).length))) break;
+    if (age > PROMPT_READY_MS) throw new Error("O Claude Code não ficou pronto a tempo. Tente mandar de novo.");
+    waited = true;
+    await sleep(150);
+  }
+  if (waited) await sleep(1000); // acabou de abrir: ainda está desenhando a tela
+
+  // Sem caracteres de controle: um ESC no texto poderia encerrar a colagem.
+  // eslint-disable-next-line no-control-regex
+  const clean = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+  // O texto aparece na tela, ou, se for grande, "[Pasted text #1 +10 lines]".
+  const squash = (t: string) => t.replace(/\s+/g, "");
+  const needle = squash(clean).slice(0, 24);
+  const seen = () => {
+    const screen = squash(readLines(id, 5000).join(""));
+    return screen.split(needle).length + (screen.match(/\[(Pasted|\.\.\.Truncated)text#/g)?.length ?? 0);
+  };
+  const before = seen();
+  await api.ptyWrite(id, `\x1b[200~${clean.replace(/\n/g, "\r")}\x1b[201~`);
+  const pasted = Date.now();
+  while (seen() <= before) {
+    if (Date.now() - pasted > PROMPT_ECHO_MS || sessions.get(id) !== s || !s.running) return false;
+    await sleep(100);
+  }
+  await sleep(150);
+  await api.ptyWrite(id, "\r");
+  return true;
+}
+
 // ---------------- Script ----------------
 
 /** Roda (ou roda de novo) o Script com o comando atual; limpa os logs. */

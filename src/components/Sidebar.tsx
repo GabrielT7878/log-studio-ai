@@ -9,6 +9,7 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  ListTodo,
   Pencil,
   Plus,
   Search,
@@ -33,7 +34,9 @@ import {
   type ProjectNode,
   type TreeNode,
 } from "../hooks/useWorkspaceTree";
+import { useTasksVersion } from "../hooks/useTasks";
 import { filterTree } from "../lib/filterTree";
+import { getTasks, loadTasks, setTaskProjects, type TaskProject } from "../lib/tasks";
 import type { ActiveProject } from "./Canvas";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -81,6 +84,9 @@ export function Sidebar({
   onActiveProjectChange,
   onOpenSettings,
   onNewGroup,
+  tasksOpen,
+  onTasksOpenChange,
+  projectRequest,
 }: {
   collapsed: boolean;
   /** Muda quando o diretório raiz dos projetos é trocado nas configurações. */
@@ -89,6 +95,11 @@ export function Sidebar({
   onActiveProjectChange: (project: ActiveProject | null) => void;
   onOpenSettings: () => void;
   onNewGroup: () => void;
+  /** Tarefas de todos os projetos abertas por cima do canvas. */
+  tasksOpen: boolean;
+  onTasksOpenChange: (open: boolean) => void;
+  /** Projeto que o canvas pediu para abrir. */
+  projectRequest: { id: string } | null;
 }) {
   const toast = useToast();
   const spaces = useSpaces(rootVersion, toast.show);
@@ -108,7 +119,7 @@ export function Sidebar({
     archiveNode,
     unarchiveNode,
     moveNode,
-    selectProject,
+    selectProject: activateProject,
     openInExplorer,
   } = useWorkspaceTree(spaces.current, rootVersion, toast.show);
 
@@ -152,6 +163,45 @@ export function Sidebar({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- só muda quando o projeto aberto muda
   }, [spaces.current, treeSpace, active?.id, active?.name, active?.color]);
+
+  /** Abre o projeto no canvas (e sai das tarefas de todos os projetos). */
+  const selectProject = (id: string) => {
+    onTasksOpenChange(false);
+    activateProject(id);
+  };
+  const activateRef = useRef(activateProject);
+  activateRef.current = activateProject;
+  useEffect(() => {
+    if (projectRequest) activateRef.current(projectRequest.id);
+  }, [projectRequest]);
+
+  // Tarefas: quais projetos existem (fora os arquivados) e a leitura das tarefas deles, ao abrir
+  // e sempre que um projeto é criado, renomeado, movido ou excluído.
+  const projectList = useMemo(() => {
+    const list: TaskProject[] = [];
+    const walk = (nodes: TreeNode[]) => {
+      for (const n of nodes) {
+        if (n.kind === "folder") walk(n.children);
+        else if (treeSpace) list.push({ space: treeSpace, projectId: n.id, name: n.name, color: n.color });
+      }
+    };
+    walk(tree.filter((n) => !isArchiveFolder(n)));
+    return list;
+  }, [tree, treeSpace]);
+  useEffect(() => setTaskProjects(projectList), [projectList]);
+  const allIds = useMemo(() => {
+    const ids: string[] = [];
+    const walk = (nodes: TreeNode[]) => nodes.forEach((n) => (n.kind === "folder" ? walk(n.children) : ids.push(n.id)));
+    walk(tree);
+    return ids.sort().join("\n");
+  }, [tree]);
+  useEffect(() => {
+    if (treeSpace) void loadTasks(treeSpace);
+  }, [treeSpace, allIds, rootVersion]);
+  useTasksVersion();
+  const openTasks = (projectId: string) =>
+    (treeSpace && getTasks({ space: treeSpace, projectId })?.filter((t) => t.status !== "done").length) || 0;
+  const openTotal = projectList.reduce((n, p) => n + openTasks(p.projectId), 0);
 
   const listRef = useRef<HTMLElement>(null);
   const drag = useTreeDrag(listRef, moveNode);
@@ -393,6 +443,17 @@ export function Sidebar({
           </button>
         </div>
 
+        <button
+          className={`tasks-row${tasksOpen ? " active" : ""}`}
+          title="Tarefas de todos os projetos deste espaço"
+          aria-pressed={tasksOpen}
+          onClick={() => onTasksOpenChange(!tasksOpen)}
+        >
+          <ListTodo size={18} strokeWidth={1.8} />
+          <span>Tarefas</span>
+          {openTotal > 0 && <b>{openTotal}</b>}
+        </button>
+
         {/* Seletor de espaço de trabalho */}
         <button
           className={`space-switcher${menuOpen && menuState.kind === "space" ? " open" : ""}`}
@@ -411,7 +472,7 @@ export function Sidebar({
         </button>
 
         <nav className="workspace-list" ref={listRef}>
-          <WorkspaceTree
+          <WorkspaceTree openTasks={openTasks}
             tree={visibleTree}
             editingId={editingId}
             dnd={searching ? noDrag : drag}
@@ -469,7 +530,7 @@ export function Sidebar({
                 (archived.children.length === 0 ? (
                   <div className="archive-empty">Nenhum item arquivado.</div>
                 ) : (
-                  <WorkspaceTree
+                  <WorkspaceTree openTasks={openTasks}
                     tree={archived.children}
                     editingId={editingId}
                     dnd={noDrag}

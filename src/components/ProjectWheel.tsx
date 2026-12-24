@@ -153,7 +153,7 @@ export function ProjectWheel({
           setSel((s) => (s + (e.shiftKey ? -1 : 1) + n) % n);
           return;
         }
-        if (!space || document.querySelector(".st-overlay")) return;
+        if (!space || document.querySelector(".st-overlay, dialog[open]")) return;
         const list = recentProjects(space, tree);
         if (list.length === 0) return;
         const cur = list.findIndex((p) => p.id === activeId);

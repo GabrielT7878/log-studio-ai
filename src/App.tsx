@@ -24,6 +24,11 @@ function App() {
   // Projeto aberto no canvas (escolhido na sidebar).
   const [activeProject, setActiveProject] = useState<ActiveProject | null>(null);
 
+  // Tarefas de todos os projetos, por cima do canvas.
+  const [tasksOpen, setTasksOpen] = useState(false);
+  /** Projeto que o canvas pediu para abrir (a lista de projetos é da sidebar). */
+  const [projectRequest, setProjectRequest] = useState<{ id: string } | null>(null);
+
   const settings = usePresence(settingsOpen, MODAL_EXIT_MS);
   const newGroup = usePresence(newGroupOpen, MODAL_EXIT_MS);
 
@@ -50,11 +55,17 @@ function App() {
         onActiveProjectChange={setActiveProject}
         onOpenSettings={() => setSettingsOpen(true)}
         onNewGroup={() => setNewGroupOpen(true)}
+        tasksOpen={tasksOpen}
+        onTasksOpenChange={setTasksOpen}
+        projectRequest={projectRequest}
       />
       <Canvas
         project={activeProject}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
+        tasksOpen={tasksOpen}
+        onCloseTasks={() => setTasksOpen(false)}
+        onOpenProject={(id) => setProjectRequest({ id })}
       />
       {settings.mounted && (
         <SettingsModal

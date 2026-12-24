@@ -11,6 +11,7 @@ import {
   Link2,
   Unlink2,
   LayoutList,
+  ListTodo,
   Italic,
   List,
   ListChecks,
@@ -65,6 +66,7 @@ import { useCanvasPan, ZOOM_MAX, ZOOM_MIN } from "../hooks/useCanvasPan";
 import { useAgentActivity } from "../hooks/useAgentActivity";
 import { usePresence } from "../hooks/usePresence";
 import { useToast } from "../hooks/useToast";
+import { useUndoToast } from "../hooks/useUndoToast";
 import type { CanvasView } from "../hooks/useWorkspaceTree";
 import { runTool, ToolError, type AgentRequest } from "../lib/agentTools";
 import { api, type Attached } from "../lib/api";
@@ -120,14 +122,19 @@ import {
   SCRIPT_DEFAULT_W,
   SCRIPT_MIN_OPEN_H,
   type ScriptNodeData,
+  TASKS_DEFAULT_H,
+  TASKS_DEFAULT_W,
+  type TasksNodeData,
   TERM_FONT_DEFAULT,
 } from "../lib/canvasNodes";
 import { applyFormat, restoreSelection, type FormatKind } from "../lib/noteFormat";
 import { dragPointer } from "../lib/dragPointer";
 import { scrubNumber } from "../lib/scrub";
+import { changeTasks, findTask, flushTasks, getTasks, onTasksError, patchTask, tasksError, type TaskRef } from "../lib/tasks";
 import * as terminals from "../lib/terminals";
 import { useAgentUsage } from "../hooks/useAgentUsage";
 import { AgentUsagePopover, pillRings, pillText } from "./AgentUsagePopover";
+import { AllTasks } from "./AllTasks";
 import { AttachmentNode } from "./AttachmentNode";
 import { BoardNode } from "./BoardNode";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
@@ -140,13 +147,16 @@ import { PortalNode } from "./PortalNode";
 import { ColorPicker, FontPicker, FontSizeStepper, HeadingMenu, NotePopover, TextColorPicker } from "./NotePopover";
 import { RingGauge } from "./RingGauge";
 import { ScriptNode, scriptStatusText, useScriptState, type ScriptAction } from "./ScriptNode";
+import type { BoardItem } from "./TaskBoard";
+import { TaskDialogs, type TaskSend } from "./TaskDialogs";
+import { TasksNode } from "./TasksNode";
 import { TerminalNode } from "./TerminalNode";
 import { TextNode } from "./TextNode";
 import { SHELL } from "../lib/platform";
 
 const appWindow = getCurrentWindow();
 
-type ToolId = "select" | "terminal" | "script" | "note" | "attach" | "folder" | "portal" | "text" | "draw";
+type ToolId = "select" | "terminal" | "script" | "note" | "attach" | "folder" | "portal" | "text" | "draw" | "tasks";
 
 const tools: { id: ToolId; icon: ComponentType<{ size?: number | string }>; label: string }[] = [
   { id: "select", icon: MousePointer2, label: "Selecionar" },
@@ -158,12 +168,17 @@ const tools: { id: ToolId; icon: ComponentType<{ size?: number | string }>; labe
   { id: "portal", icon: Globe, label: "Portal" },
   { id: "text", icon: Type, label: "Texto" },
   { id: "draw", icon: ExcalidrawIcon, label: "Desenhar" },
+  { id: "tasks", icon: ListTodo, label: "Tarefas" },
 ];
 // Ferramentas que já funcionam (as outras são só visuais por enquanto).
 const WORKING_TOOLS: ToolId[] = ["select", "terminal", "script", "note", "attach", "folder", "portal", "text", "draw"];
 // Ferramentas que criam um card desenhando um retângulo (precisam de projeto aberto).
 // "draw" cria um Quadro (Excalidraw).
 const DRAW_TOOLS: ToolId[] = ["terminal", "script", "note", "folder", "portal", "draw"];
+
+/** Algo por cima do canvas: os atalhos e o colar do canvas não valem. */
+const COVERED = ".st-overlay, .pw-overlay, dialog[open], .tk-all";
+const isCovered = () => !!document.querySelector(COVERED);
 
 /** Janelas que podem ir para tela cheia (texto solto e Script não vão). */
 const canFullscreen = (n: CanvasNodeData) => n.type !== "text" && n.type !== "script";
@@ -242,10 +257,18 @@ export function Canvas({
   project,
   sidebarCollapsed,
   onToggleSidebar,
+  tasksOpen,
+  onCloseTasks,
+  onOpenProject,
 }: {
   project: ActiveProject | null;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  /** Mostra as tarefas de todos os projetos por cima do canvas. */
+  tasksOpen: boolean;
+  onCloseTasks: () => void;
+  /** Abre outro projeto do espaço (id) no canvas. */
+  onOpenProject: (id: string) => void;
 }) {
   const [usageOpen, setUsageOpen] = useState(false);
   const usage = usePresence(usageOpen, 150);
@@ -478,6 +501,13 @@ export function Canvas({
           },
           scriptState: (id) => terminals.scriptState(id),
           scriptLines: (id, n) => terminals.readLines(id, n),
+          tasks: () => {
+            const ref = { space, projectId };
+            const list = getTasks(ref);
+            if (!list) throw new ToolError(tasksError(ref) ?? "As tarefas ainda estão carregando. Tente de novo.");
+            return list;
+          },
+          changeTasks: (fn) => changeTasks({ space, projectId }, fn),
         },
       );
       // Trocou de projeto enquanto esperava (importação/confirmação): não aplica no projeto errado.
@@ -697,7 +727,7 @@ export function Canvas({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" || e.repeat) return;
-      if (document.querySelector(".st-overlay")) return;
+      if (isCovered()) return;
       const { ids, group } = selectionRef.current;
       const list = nodesRef.current;
       const sel = group ? list.filter((n) => n.group === group) : list.filter((n) => ids.includes(n.id));
@@ -723,7 +753,7 @@ export function Canvas({
       if (e.key.toLowerCase() !== "n" || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
       const a = document.activeElement as HTMLElement | null;
       if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable || a.closest(".excalidraw"))) return;
-      if (document.querySelector(".st-overlay, .pw-overlay")) return;
+      if (document.querySelector(".st-overlay, .pw-overlay, dialog[open]")) return;
       const { ids, group } = selectionRef.current;
       if (ids.length > 0 || group) return;
       e.preventDefault();
@@ -738,7 +768,7 @@ export function Canvas({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "KeyN" || e.repeat || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
-      if (document.querySelector(".st-overlay, .pw-overlay")) return;
+      if (document.querySelector(".st-overlay, .pw-overlay, dialog[open]")) return;
       e.preventDefault();
       e.stopPropagation();
       toggleSidebarRef.current();
@@ -752,7 +782,7 @@ export function Canvas({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "F2" || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-      if (document.activeElement?.tagName === "INPUT" || document.querySelector(".st-overlay")) return;
+      if (document.activeElement?.tagName === "INPUT" || isCovered()) return;
       const { ids, group } = selectionRef.current;
       if (group || ids.length !== 1) return;
       const n = nodesRef.current.find((x) => x.id === ids[0]);
@@ -772,17 +802,20 @@ export function Canvas({
     const label = (n: CanvasNodeData) =>
       "title" in n && n.title
         ? n.title
-        : { text: "Texto", image: "Imagem", folder: "Pasta", portal: "Portal", attachment: "Anexo" }[
-            n.type as "text" | "image" | "folder" | "portal" | "attachment"
+        : { text: "Texto", image: "Imagem", folder: "Pasta", portal: "Portal", attachment: "Anexo", tasks: "Tarefas" }[
+            n.type as "text" | "image" | "folder" | "portal" | "attachment" | "tasks"
           ] ?? "Janela";
     const effects: string[] = [];
     if (sel.some((n) => n.type === "terminal" || n.type === "script")) effects.push("o processo do terminal será encerrado");
     if (sel.some((n) => n.type === "image" || n.type === "attachment")) effects.push("os arquivos de imagem/anexo serão apagados");
+    const onlyTasks = sel.length > 0 && sel.every((n) => n.type === "tasks");
     const extra = effects.length ? ` Além disso, ${effects.join(" e ")}.` : "";
     return {
       name: sel.length === 1 ? label(sel[0]) : `${sel.length} janelas`,
       title: sel.length === 1 ? `Excluir “${label(sel[0])}”?` : `Excluir ${sel.length} janelas?`,
-      message: `Esta ação não pode ser desfeita.${extra}`,
+      message: onlyTasks
+        ? "Só a janela é excluída: as tarefas continuam no projeto e voltam ao abrir Tarefas de novo."
+        : `Esta ação não pode ser desfeita.${extra}`,
     };
   };
 
@@ -1029,7 +1062,7 @@ export function Canvas({
     const MAX = 200 * 1024 * 1024;
     const onPaste = (e: ClipboardEvent) => {
       const p = projectRef.current;
-      if (!p) return;
+      if (!p || document.querySelector("dialog[open], .tk-all")) return; // com uma tarefa aberta, o arquivo é dela
       const active = document.activeElement as HTMLElement | null;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable || active.closest(".excalidraw"))) return;
       const files = Array.from(e.clipboardData?.files ?? []);
@@ -1075,7 +1108,9 @@ export function Canvas({
     getCurrentWebview()
       .onDragDropEvent((event) => {
         const ev = event.payload;
-        if (ev.type === "enter") {
+        if (document.querySelector("dialog[open], .tk-all")) {
+          setDropActive(false); // com uma tarefa aberta, o arquivo é dela
+        } else if (ev.type === "enter") {
           setDropActive(!!projectRef.current && ev.paths.length > 0);
         } else if (ev.type === "leave") {
           setDropActive(false);
@@ -1434,6 +1469,120 @@ export function Canvas({
     setSelectedId(node.id);
   };
 
+  // ---- Tarefas ----
+  const [shownTask, setShownTask] = useState<{ ref: TaskRef; taskId: string } | null>(null);
+  const taskToast = useUndoToast();
+  const openTask = (i: BoardItem) => setShownTask({ ref: i.ref, taskId: i.task.id });
+  const toggleTask = ({ ref, task }: BoardItem) => {
+    const done = task.status === "done";
+    patchTask(ref, task.id, { status: done ? "todo" : "done" });
+    if (!done) taskToast.show("Tarefa concluída", () => patchTask(ref, task.id, { status: task.status }));
+  };
+  const isOpenProject = (r: TaskRef) => project?.space === r.space && project.id === r.projectId;
+
+  const showError = toast.show;
+  useEffect(() => {
+    onTasksError(showError);
+    return () => void flushTasks(); // ao desmontar (ex.: instalar atualização), salva o que faltar
+  }, [showError]);
+
+  // Ao abrir as tarefas de todos os projetos: solta o foco (senão o teclado iria para o que ficou atrás).
+  useEffect(() => {
+    if (tasksOpen) (document.activeElement as HTMLElement | null)?.blur?.();
+  }, [tasksOpen]);
+
+  /** Botão Tarefas: vai até a janela do projeto ou cria uma no centro da tela. */
+  const openTasksWindow = () => {
+    const existing = nodesRef.current.find((n) => n.type === "tasks");
+    if (existing) return goToNode(existing);
+    const c = canvasPoint(null);
+    const v = pan.getView();
+    const node: TasksNodeData = {
+      id: crypto.randomUUID(),
+      type: "tasks",
+      x: (c.x - v.x) / v.zoom - TASKS_DEFAULT_W / 2,
+      y: (c.y - v.y) / v.zoom - TASKS_DEFAULT_H / 2,
+      w: TASKS_DEFAULT_W,
+      h: TASKS_DEFAULT_H,
+    };
+    update((list) => [...list, node]);
+    setSelectedId(node.id);
+  };
+
+  /** Terminais do Claude Code no canvas; o selecionado primeiro. */
+  const claudeTerminals = () =>
+    nodesRef.current
+      .filter((n): n is TerminalNodeData => n.type === "terminal" && n.agent === "claude")
+      .sort((a, b) => Number(selectionRef.current.ids.includes(b.id)) - Number(selectionRef.current.ids.includes(a.id)));
+
+  /** Prompt esperando o projeto da tarefa abrir. */
+  const waitingSend = useRef<TaskSend | null>(null);
+  /** Prompts que não chegaram ao Claude (tarefa + subtarefa → texto), para mandar de novo sem perder a edição. */
+  const unsentPrompts = useRef(new Map<string, string>());
+
+  const sendTask = (send: TaskSend) => {
+    setShownTask(null);
+    onCloseTasks();
+    if (isOpenProject(send.ref)) return void deliverPrompt(send);
+    waitingSend.current = send;
+    onOpenProject(send.ref.projectId);
+  };
+
+  /** Leva o prompt a um terminal do Claude no projeto aberto (cria um, se não houver). */
+  const deliverPrompt = async (send: TaskSend) => {
+    const key = `${send.taskId}\n${send.subtaskId ?? ""}`;
+    unsentPrompts.current.set(key, send.text);
+    if (fullscreenRef.current) setFullscreen(null);
+    const found = claudeTerminals();
+    let term = found.find((n) => n.id === send.terminalId) ?? found[0];
+    if (!term) {
+      // À direita de tudo, para não cobrir nenhuma janela.
+      const list = nodesRef.current;
+      const v = pan.getView();
+      const c = canvasPoint(null);
+      term = {
+        id: crypto.randomUUID(),
+        type: "terminal",
+        agent: "claude",
+        title: AGENTS.claude.title,
+        fontSize: TERM_FONT_DEFAULT,
+        x: list.length ? Math.max(...list.map((n) => n.x + n.w)) + 40 : (c.x - v.x) / v.zoom - NODE_DEFAULT_W / 2,
+        y: list.length ? Math.min(...list.map((n) => n.y)) : (c.y - v.y) / v.zoom - NODE_DEFAULT_H / 2,
+        w: NODE_DEFAULT_W,
+        h: NODE_DEFAULT_H,
+      };
+      const node = term;
+      update((l) => [...l, node]);
+    }
+    goToNode(term);
+    try {
+      if (!(await terminals.sendPrompt(term.id, send.text))) {
+        toast.show("O Claude Code não mostrou o prompt (talvez espere uma resposta sua). Confira o terminal e, se preciso, mande de novo.");
+        return;
+      }
+      unsentPrompts.current.delete(key);
+      const task = findTask(send.ref, send.taskId);
+      if (task && task.status !== "doing") patchTask(send.ref, send.taskId, { status: "doing" });
+      taskToast.show(send.subtaskId ? "Subtarefa enviada para o Claude Code" : "Tarefa enviada para o Claude Code");
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const deliverRef = useRef(deliverPrompt);
+  deliverRef.current = deliverPrompt;
+
+  // O projeto da tarefa abriu: manda o prompt que esperava (depois de as janelas dele carregarem).
+  useEffect(() => {
+    const send = waitingSend.current;
+    if (!send || !projectKey) return;
+    if (projectKey !== `${send.ref.space}\n${send.ref.projectId}`) return;
+    const t = window.setTimeout(() => {
+      waitingSend.current = null;
+      void deliverRef.current(send);
+    }, 100);
+    return () => window.clearTimeout(t);
+  }, [projectKey]);
+
   const createFolder = (rect: ScreenRect) => {
     const w = toWorld(rect);
     const node: FolderNodeData = {
@@ -1632,6 +1781,7 @@ export function Canvas({
     }
     if (n.type === "folder") return n.dir ? (n.dir.split("/").pop() ?? n.dir) : (project?.name ?? "Pasta");
     if (n.type === "board") return n.title;
+    if (n.type === "tasks") return "Tarefas";
     const line = n.text.split("\n").find((l) => l.trim()) ?? "";
     return line.trim().slice(0, 60) || "Texto";
   };
@@ -1648,6 +1798,7 @@ export function Canvas({
     if (n.type === "portal") return <Globe size={14} />;
     if (n.type === "folder") return <Folder size={14} />;
     if (n.type === "board") return <PenTool size={14} />;
+    if (n.type === "tasks") return <ListTodo size={14} />;
     return <Type size={14} />;
   };
 
@@ -1682,7 +1833,7 @@ export function Canvas({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "KeyM" || e.repeat || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
-      if (document.querySelector(".st-overlay, .pw-overlay")) return;
+      if (isCovered()) return;
       if (fullscreenRef.current) return;
       e.preventDefault();
       e.stopPropagation();
@@ -1776,7 +1927,7 @@ export function Canvas({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || document.querySelector(".st-overlay")) return;
+      if (!(e.ctrlKey || e.metaKey) || isCovered()) return;
       const { list, active } = fullscreenState();
       if (e.shiftKey && e.code === "KeyF") {
         const target = active ? null : selectionRef.current.focus;
@@ -1994,7 +2145,7 @@ export function Canvas({
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
       const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
       if (!m) return;
-      if (document.querySelector(".st-overlay, .pw-overlay") || fullscreenRef.current) return;
+      if (isCovered() || fullscreenRef.current) return;
       const n = nodesRef.current[Number(m[1]) - 1];
       if (!n) return;
       e.preventDefault();
@@ -2147,7 +2298,7 @@ export function Canvas({
       ref={pan.ref}
       className={`canvas${pan.panning ? " panning" : ""}${DRAW_TOOLS.includes(tool) ? " tool-terminal" : ""}${
         tool === "text" ? " tool-text" : ""
-      }${spacePan ? " space-pan" : ""}${fsNode ? " has-fullscreen" : ""}`}
+      }${spacePan ? " space-pan" : ""}${fsNode ? " has-fullscreen" : ""}${tasksOpen ? " has-tasks" : ""}`}
       onPointerDown={onCanvasPointerDown}
       onContextMenu={(e) => {
         // Botão direito no cabeçalho de uma janela: menu com "Clonar".
@@ -2216,6 +2367,21 @@ export function Canvas({
                 onTitleDone={finishTitle}
                 onCommandDone={finishCommand}
                 onAction={scriptAction}
+              />
+            ) : n.type === "tasks" ? (
+              <TasksNode
+                key={n.id}
+                node={n}
+                space={project.space}
+                projectId={project.id}
+                zoom={n.id === fsNode?.id || n.id === fsLeaving?.id ? 1 : pan.zoom}
+                selected={selection.ids.includes(n.id)}
+                onSelect={selectNode}
+                fullscreen={n.id === fsNode?.id || n.id === fsLeaving?.id}
+                onToggleFullscreen={toggleFullscreen}
+                onChange={changeNode}
+                onOpenTask={openTask}
+                onToggleTask={toggleTask}
               />
             ) : n.type === "board" ? (
               <BoardNode
@@ -2363,7 +2529,23 @@ export function Canvas({
         <div className="draw-rect" style={{ left: draft.x, top: draft.y, width: draft.w, height: draft.h }} />
       )}
 
-      {!project && <div className="canvas-empty">Selecione um projeto na barra lateral</div>}
+      {tasksOpen && <AllTasks onOpenTask={openTask} onToggleTask={toggleTask} />}
+      {shownTask && (
+        <TaskDialogs
+          key={shownTask.taskId}
+          taskRef={shownTask.ref}
+          taskId={shownTask.taskId}
+          onClose={() => setShownTask(null)}
+          onSend={sendTask}
+          targets={isOpenProject(shownTask.ref) ? claudeTerminals().map(({ id, title }) => ({ id, title })) : null}
+          unsent={(taskId, subId) => unsentPrompts.current.get(`${taskId}\n${subId ?? ""}`)}
+          notify={taskToast.show}
+          toast={taskToast.node}
+        />
+      )}
+      {!shownTask && taskToast.node}
+
+      {!project && !tasksOpen && <div className="canvas-empty">Selecione um projeto na barra lateral</div>}
 
       {/* Agente pediu para excluir uma janela: mesma confirmação, dizendo quem pediu */}
       {agentDeletePresence.mounted &&
@@ -2416,7 +2598,7 @@ export function Canvas({
 
       <div className="toolbar">
         {tools.map(({ id, icon: Icon, label }) => {
-          const needsProject = (DRAW_TOOLS.includes(id) || id === "attach") && !project;
+          const needsProject = (DRAW_TOOLS.includes(id) || id === "attach" || id === "tasks") && !project;
           return (
             <button
               key={id}
@@ -2427,6 +2609,9 @@ export function Canvas({
                 if (id === "attach") {
                   setTool("select");
                   pickAttachments().catch((e) => toast.show(String(e)));
+                } else if (id === "tasks") {
+                  setTool("select");
+                  openTasksWindow();
                 } else if (WORKING_TOOLS.includes(id)) setTool(id);
               }}
             >
@@ -2480,6 +2665,7 @@ export function Canvas({
                 ]
               : selectedNode.type === "image" ||
                 selectedNode.type === "folder" ||
+                selectedNode.type === "tasks" ||
                 selectedNode.type === "portal"
               ? [[{ icon: Trash2, label: "Excluir", onClick: () => deleteNode(selectedNode) }]]
               : [
@@ -2812,7 +2998,10 @@ export function Canvas({
           x={nodeMenu.x}
           y={nodeMenu.y}
           items={[
-            { label: "Clonar", icon: CopyPlus, onSelect: () => void cloneNode(nodeMenu.id) },
+            // Tarefas: uma janela por projeto (todas mostrariam a mesma lista).
+            ...(nodesRef.current.find((n) => n.id === nodeMenu.id)?.type === "tasks"
+              ? []
+              : [{ label: "Clonar", icon: CopyPlus, onSelect: () => void cloneNode(nodeMenu.id) }]),
             ...(RENAMEABLE.has(nodesRef.current.find((n) => n.id === nodeMenu.id)?.type ?? "text")
               ? [{ label: "Renomear", icon: SquarePen, onSelect: () => setEditingTitleId(nodeMenu.id) }]
               : []),

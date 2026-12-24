@@ -2,6 +2,7 @@
 import { invoke, type Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AgentKind, CanvasNodeData } from "./canvasNodes";
+import type { Task } from "./tasks";
 import type { DropPos } from "../hooks/useTreeDrag";
 import type { CanvasView, TreeNode } from "../hooks/useWorkspaceTree";
 
@@ -302,6 +303,12 @@ export const api = {
     invoke<void>("board_save", { space, projectId, id, content }),
   boardDelete: (space: string, projectId: string, id: string) =>
     invoke<void>("board_delete", { space, projectId, id }),
+
+  // Tarefas (arquivo .logstudio/tarefas.json de cada projeto)
+  tasksLoad: (space: string) =>
+    invoke<{ id: string; tasks: unknown; error: string | null }[]>("tasks_load", { space }),
+  tasksSave: (space: string, projectId: string, tasks: Task[]) =>
+    invoke<void>("tasks_save", { space, projectId, tasks }),
 
   // Fontes instaladas no sistema
   listFonts: () => invoke<string[]>("list_fonts"),

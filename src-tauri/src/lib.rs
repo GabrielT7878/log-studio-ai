@@ -16,6 +16,7 @@ mod settings;
 #[cfg(unix)]
 mod shell_env;
 mod spaces;
+mod tasks;
 mod usage;
 mod watcher;
 mod workspace;
@@ -704,6 +705,24 @@ fn board_delete(state: State<'_, AppState>, space: String, project_id: String, i
     boards::remove(&dir, &id)
 }
 
+// ---------------- Tarefas ----------------
+
+/// Tarefas de todos os projetos do espaço.
+#[tauri::command(async)]
+fn tasks_load(state: State<'_, AppState>, space: String) -> CmdResult<Vec<tasks::ProjectTasks>> {
+    with_space(&state, &space, tasks::load_space)
+}
+
+#[tauri::command(async)]
+fn tasks_save(
+    state: State<'_, AppState>,
+    space: String,
+    project_id: String,
+    tasks: serde_json::Value,
+) -> CmdResult<()> {
+    with_space(&state, &space, |dir| tasks::save(&workspace::path_of(dir, &project_id)?, &tasks))
+}
+
 /// Ponte do agente (None se o servidor local não subiu).
 struct BridgeState(Option<Arc<Bridge>>);
 
@@ -1293,6 +1312,8 @@ pub fn run() {
             board_load,
             board_save,
             board_delete,
+            tasks_load,
+            tasks_save,
             agent_import_image,
             agent_attach_file,
             save_canvas_image,

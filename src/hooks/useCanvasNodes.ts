@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActiveProject } from "../components/Canvas";
 import { api } from "../lib/api";
+import { flushTasks } from "../lib/tasks";
 import { ensureUniqueNames, sanitizeNodes, type CanvasNodeData } from "../lib/canvasNodes";
 
 const SAVE_DELAY_MS = 400;
@@ -9,11 +10,11 @@ const SAVE_DELAY_MS = 400;
 let flushPending: () => Promise<void> = async () => {};
 
 /**
- * Salva já os cards pendentes do canvas aberto e espera terminar. Chame antes de renomear/
+ * Salva já os cards pendentes do canvas aberto (e as tarefas) e espera terminar. Chame antes de renomear/
  * mover/excluir espaços, pastas ou projetos: depois disso o caminho antigo não existe mais.
  */
-export function flushCanvas() {
-  return flushPending();
+export async function flushCanvas() {
+  await Promise.all([flushPending(), flushTasks()]);
 }
 
 /**

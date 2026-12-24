@@ -1,4 +1,4 @@
-import { ChevronRight, Folder, FolderOpen, SquareTerminal } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, ListTodo, SquareTerminal } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { DropTarget } from "../hooks/useTreeDrag";
 import type { FolderNode, ProjectNode, TreeNode } from "../hooks/useWorkspaceTree";
@@ -13,6 +13,8 @@ export interface TreeDnd {
 }
 
 interface TreeHandlers {
+  /** Quantas tarefas do projeto ainda não foram feitas. */
+  openTasks: (projectId: string) => number;
   editingId: string | null;
   dnd: TreeDnd;
   onToggle: (id: string) => void;
@@ -67,6 +69,7 @@ function InlineRename({ value, onDone }: { value: string; onDone: (name: string 
 }
 
 function ProjectRow({ p, h }: { p: ProjectNode; h: TreeHandlers }) {
+  const openTasks = h.openTasks(p.id);
   const editing = h.editingId === p.id;
   return (
     <div
@@ -83,6 +86,12 @@ function ProjectRow({ p, h }: { p: ProjectNode; h: TreeHandlers }) {
         <InlineRename value={p.name} onDone={(name) => h.onRename(p.id, name)} />
       ) : (
         <span className="workspace-name">{p.name}</span>
+      )}
+      {openTasks > 0 && (
+        <span className="workspace-meta" title={openTasks === 1 ? "1 tarefa aberta" : `${openTasks} tarefas abertas`}>
+          <ListTodo size={14} />
+          <span>{openTasks}</span>
+        </span>
       )}
       <span className="workspace-meta">
         <SquareTerminal size={14} />

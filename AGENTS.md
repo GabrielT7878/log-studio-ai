@@ -40,6 +40,8 @@ src/                       Frontend (React)
     Canvas.tsx             Canvas: janelas, ferramentas, seleção, grupos, ações do agente
     Sidebar.tsx            Espaços + árvore de pastas/projetos
     *Node.tsx              Uma janela do canvas por tipo (NoteNode, TerminalNode, BoardNode…)
+    TaskBoard.tsx          Kanban (arrastar cartões); usado por TasksNode (projeto) e AllTasks (espaço)
+    TaskDialogs.tsx        Detalhes da tarefa, subtarefa, alteração e revisão do prompt
     ExcalidrawBoard.tsx    Quadro Excalidraw + funções puras de edição de cena (setas etc.)
   hooks/                   Estado e efeitos (useXxx.ts)
     useCanvasNodes.ts      Janelas do projeto aberto: cache por projeto + salvamento com debounce
@@ -51,6 +53,7 @@ src/                       Frontend (React)
     agentTools.ts          Implementação das ferramentas MCP do agente no canvas
     canvasNodes.ts         Tipos e validação (sanitize) das janelas salvas
     terminals.ts           Registro dos terminais (xterm.js ↔ PTY do backend)
+    tasks.ts               Tarefas: tipos, validação, prompt e cópia em memória (salva com debounce)
     platform.ts            Windows ou Linux: nomes do shell, da Lixeira e do gerenciador de arquivos
     boardScenes.ts         Cenas dos quadros (arquivo .excalidraw por quadro)
   App.css                  Estilos globais (tokens em :root; classes por componente)
@@ -60,6 +63,7 @@ src-tauri/                 Backend (Rust)
   src/workspace.rs         Árvore de pastas/projetos + `.logstudio.json` do espaço
   src/backup.rs            Backup em versões (lista de arquivos por momento), retenção, exportar, restaurar
   src/backup_store.rs      Conteúdo dos backups: cada arquivo uma vez só, com o hash como nome
+  src/tasks.rs             Tarefas do projeto (`.logstudio/tarefas.json`)
   src/import.rs            Importar pasta de fora como projeto (cópia em pasta temporária oculta)
   src/spaces.rs            Espaços de trabalho (`.logstudio-workspaces.json` na raiz)
   src/settings.rs          Configurações (`<app_config_dir>/settings.json`)
@@ -87,6 +91,8 @@ e2e/linux/                 Testes no Linux (WebKitWebDriver, numa tela invisíve
 - Backups (`~/LogStudio/Backups`): `versoes/*.json` (caminho → hash) e `objetos/` (conteúdo em
   gzip). Só `prune` apaga de `objetos/`, e nunca se alguma versão estiver ilegível.
 - `<projeto>/.logstudio/{imagens,anexos,quadros}/`: arquivos das janelas.
+- `<projeto>/.logstudio/tarefas.json`: tarefas do projeto. A janela Tarefas só as mostra (excluí-la
+  não apaga nada); os anexos delas ficam em `anexos/`. Arquivo ilegível nunca é sobrescrito.
 
 Os ids de pastas/projetos são **caminhos** (`"Pasta/Projeto"`). Renomear ou mover muda o id.
 
@@ -119,7 +125,8 @@ Os ids de pastas/projetos são **caminhos** (`"Pasta/Projeto"`). Renomear ou mov
 - Janelas do canvas: tipos e validação em `canvasNodes.ts` (todo dado lido do disco passa
   por `sanitizeNodes`). Alterações via `update(fn)` do `useCanvasNodes` (salva com debounce).
 - **Antes de renomear/mover/excluir espaço, pasta ou projeto, chame `await flushCanvas()`**
-  (o caminho antigo deixa de existir e o salvamento pendente se perderia).
+  (o caminho antigo deixa de existir e o salvamento pendente se perderia). Ele salva também as tarefas.
+- Tarefas: leia com `getTasks` e altere com `changeTasks`/`patchTask` (`lib/tasks.ts`).
 - A Sidebar só repassa o projeto aberto ao canvas quando a árvore carregada é do espaço
   atual (`treeSpace === spaces.current`). Não use dados de uma árvore de outro espaço.
 - Estilos em `App.css` com as variáveis de `:root` (`--bg-*`, `--text*`, `--accent`).

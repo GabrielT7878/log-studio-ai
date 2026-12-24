@@ -53,6 +53,17 @@ import {
   type TextWeight,
 } from "./canvasNodes";
 import type { ScriptState } from "./terminals";
+import {
+  attachmentPath,
+  isDate,
+  newSubtask,
+  newTask,
+  TASK_NOTE_MAX,
+  TASK_TEXT_MAX,
+  type Subtask,
+  type Task,
+  type TaskStatus,
+} from "./tasks";
 import { SHELL_COMMAND } from "./platform";
 
 /** Pedido vindo do Rust (evento "agent-request"). */
@@ -117,6 +128,9 @@ export interface ToolDeps {
   scriptState: (id: string) => ScriptState;
   /** Últimas `n` linhas da saída do Script. */
   scriptLines: (id: string, n: number) => string[];
+  /** Tarefas do projeto (lança erro se não puderam ser lidas). */
+  tasks: () => Task[];
+  changeTasks: (fn: (tasks: Task[]) => Task[]) => void;
 }
 
 /** Alteração de um elemento de quadro (board_update). */
@@ -203,6 +217,8 @@ function titleOf(n: CanvasNodeData): string {
       return clip(n.text.split("\n").find((l) => l.trim())?.trim() ?? "", 60) || "Texto";
     case "image":
       return "Imagem";
+    case "tasks":
+      return "Tarefas";
     case "attachment":
       return n.title || n.name;
     case "folder":
@@ -270,6 +286,9 @@ function detail(n: CanvasNodeData, terminalId: string) {
       break;
     case "script":
       Object.assign(out, { command: n.command, approved: n.approved, expanded: n.expanded });
+      break;
+    case "tasks":
+      out.note = "Kanban do projeto: use tasks_list, task_create e task_update.";
       break;
     case "board":
       out.path = boardPath(n.id);
@@ -468,7 +487,79 @@ const UPDATABLE: Record<CanvasNodeData["type"], string[]> = {
   folder: ["x", "y", "w", "h"],
   attachment: ["title", "x", "y", "w", "h"],
   image: ["x", "y", "w"],
+  tasks: ["x", "y", "w", "h"],
 };
+
+// ---------------- Tarefas ----------------
+
+/** Tarefa como o agente vê. */
+function taskView(t: Task) {
+  const files = (l: Task["files"]) => (l.length ? { attachments: l.map((f) => ({ name: f.name, path: attachmentPath(f) })) } : {});
+  return {
+    id: t.id,
+    text: t.text,
+    status: t.status,
+    ...(t.due ? { due: t.due } : {}),
+    priority: t.priority,
+    ...(t.note ? { note: t.note } : {}),
+    ...files(t.files),
+    ...(t.subtasks.length
+      ? {
+          subtasks: t.subtasks.map((s) => ({
+            id: s.id,
+            text: s.text,
+            done: s.done,
+            ...(s.note ? { note: s.note } : {}),
+            ...files(s.files),
+          })),
+        }
+      : {}),
+  };
+}
+
+function bool(args: Record<string, unknown>, key: string): boolean | undefined {
+  const v = args[key];
+  if (v !== undefined && typeof v !== "boolean") throw new ToolError(`"${key}" deve ser true ou false.`);
+  return v;
+}
+
+/** Texto de uma linha, não vazio. */
+function line(v: unknown, key: string): string {
+  const text = typeof v === "string" ? v.replace(/\s*\n\s*/g, " ").trim() : "";
+  if (!text) throw new ToolError(`"${key}" deve ser um texto não vazio.`);
+  if (text.length > TASK_TEXT_MAX) throw new ToolError(`"${key}" passa do limite de ${TASK_TEXT_MAX} caracteres (use "note" para detalhes).`);
+  return text;
+}
+
+function lines(args: Record<string, unknown>, key: string): string[] {
+  const v = args[key];
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 200) throw new ToolError(`"${key}" deve ser uma lista de até 200 textos.`);
+  return v.map((t) => line(t, key));
+}
+
+function taskStatus(args: Record<string, unknown>): TaskStatus | undefined {
+  const v = args.status;
+  if (v === undefined || v === "todo" || v === "doing" || v === "done") return v;
+  throw new ToolError(`"status" deve ser todo, doing ou done.`);
+}
+
+/** Campos da própria tarefa presentes em `args`. */
+function taskPatch(args: Record<string, unknown>): Partial<Task> {
+  const patch: Partial<Task> = {};
+  if (args.text !== undefined) patch.text = line(args.text, "text");
+  const status = taskStatus(args);
+  if (status) patch.status = status;
+  if (args.due !== undefined) {
+    if (args.due !== "" && !isDate(args.due)) throw new ToolError(`"due" deve ser uma data AAAA-MM-DD (ou "" para tirar o prazo).`);
+    patch.due = args.due;
+  }
+  const priority = bool(args, "priority");
+  if (priority !== undefined) patch.priority = priority;
+  const note = str(args, "note", TASK_NOTE_MAX);
+  if (note !== undefined) patch.note = note;
+  return patch;
+}
 
 const FILE_HELP = `"file" inválido: caminho relativo ao projeto terminando em .html ou .htm (ex.: "site/index.html"), sem ".." nem caminho absoluto.`;
 
@@ -924,6 +1015,63 @@ export async function runTool(
         result: { group, members },
         apply: (all) => all.map((n) => (joins(n) ? ({ ...n, group } as CanvasNodeData) : n)),
         log: `conectou ${members.length} janelas`,
+      };
+    }
+
+    case "tasks_list": {
+      const status = taskStatus(args);
+      return { result: { tasks: deps.tasks().filter((t) => !status || t.status === status).map(taskView) } };
+    }
+
+    case "task_create": {
+      const { text = line(args.text, "text"), ...extra } = taskPatch(args);
+      const task = newTask(text, { ...extra, fromAgent: true, subtasks: lines(args, "subtasks").map(newSubtask) });
+      deps.tasks(); // confere se dá para alterar
+      deps.changeTasks((l) => [...l, task]);
+      return {
+        result: taskView(task),
+        log: `criou a tarefa "${clip(text, 60)}"`,
+        touched: nodes.filter((n) => n.type === "tasks").map((n) => n.id),
+        revert: () => deps.changeTasks((l) => l.filter((t) => t.id !== task.id)),
+      };
+    }
+
+    case "task_update": {
+      const id = str(args, "id", 200);
+      const before = deps.tasks().find((t) => t.id === id);
+      if (!before) throw new ToolError(`Tarefa "${id ?? ""}" não existe neste projeto (veja tasks_list).`);
+      const patch = taskPatch(args);
+      const added = lines(args, "add_subtasks").map(newSubtask);
+      if (args.subtasks !== undefined && !Array.isArray(args.subtasks)) throw new ToolError(`"subtasks" deve ser uma lista.`);
+      const changes = new Map<string, Partial<Subtask>>();
+      for (const raw of (args.subtasks as unknown[] | undefined) ?? []) {
+        const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+        if (typeof s.id !== "string" || !before.subtasks.some((x) => x.id === s.id)) {
+          throw new ToolError(`Subtarefa "${String(s.id)}" não existe nesta tarefa (veja tasks_list).`);
+        }
+        const done = bool(s, "done");
+        const note = str(s, "note", TASK_NOTE_MAX);
+        changes.set(s.id, {
+          ...(s.text !== undefined ? { text: line(s.text, "text") } : {}),
+          ...(done !== undefined ? { done } : {}),
+          ...(note !== undefined ? { note } : {}),
+        });
+      }
+      if (!Object.keys(patch).length && !added.length && !changes.size) {
+        throw new ToolError("Nada para alterar: informe ao menos um campo.");
+      }
+      const after: Task = {
+        ...before,
+        ...patch,
+        subtasks: [...before.subtasks.map((s) => ({ ...s, ...changes.get(s.id) })), ...added],
+      };
+      deps.changeTasks((l) => l.map((t) => (t.id === id ? after : t)));
+      const verb = patch.status === "done" && before.status !== "done" ? "concluiu" : "alterou";
+      return {
+        result: taskView(after),
+        log: `${verb} a tarefa "${clip(after.text, 60)}"`,
+        touched: nodes.filter((n) => n.type === "tasks").map((n) => n.id),
+        revert: () => deps.changeTasks((l) => l.map((t) => (t.id === id ? before : t))),
       };
     }
 
