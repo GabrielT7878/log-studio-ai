@@ -1232,6 +1232,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Páginas dos Portais: pausa das animações (ver portal_pause.js).
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("portal-pause")
+                .js_init_script_on_all_frames(include_str!("portal_pause.js"))
+                .build(),
+        )
         .setup(|app| {
             // Lê o PATH do shell em segundo plano, para o primeiro terminal não esperar.
             #[cfg(unix)]

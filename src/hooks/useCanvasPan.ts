@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { setPortalsMoving } from "../lib/portalPause";
 import type { CanvasView } from "./useWorkspaceTree";
 
 // Limites e níveis de zoom
@@ -7,6 +8,7 @@ export const ZOOM_MAX = 3;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const WHEEL_ZOOM_SPEED = 0.0015; // Ctrl+roda / pinça
 const BUTTON_ANIM_MS = 200;
+const MOVING_MS = 250; // sem mover por esse tempo: a camada volta ao normal (texto mais nítido)
 const SCRUB_SPEED = 0.005; // arrastar no "100%": ~2,7× a cada 200px
 // Centralizar uma janela (lista de janelas): margens e zoom máximo do ajuste.
 const FIT_MARGIN_X = 60;
@@ -22,8 +24,9 @@ const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
  * - Arrastar o fundo vazio move o canvas.
  * - Roda/touchpad rola; Ctrl+roda ou pinça dá zoom no ponto do cursor.
  * - Botões −/+ pulam entre níveis de zoom (centro da tela), com animação.
- * Posição e zoom ficam em variáveis CSS (--pan-x, --pan-y, --zoom), atualizadas
- * direto no elemento, sem re-renderizar o React a cada movimento.
+ * A posição é um `transform` na camada `.canvas-world` (mover não refaz o layout nem redesenha
+ * as janelas) e o zoom é a variável CSS --zoom. Os dois vão direto no elemento, no máximo uma vez
+ * por quadro da tela, por mais eventos que o mouse mande.
  */
 export function useCanvasPan(
   options: {
@@ -42,26 +45,60 @@ export function useCanvasPan(
   const lockedRef = useRef(options.locked);
   lockedRef.current = options.locked;
 
-  /** Aplica a visão no elemento; `notify` avisa quem salva (mudanças do usuário). */
-  const apply = useCallback((animate = false, notify = true) => {
+  const frame = useRef(0);
+  const movingTimer = useRef<number | undefined>(undefined);
+  const paintedZoom = useRef<number | null>(null);
+
+  /** Leva a visão atual para a tela. */
+  const paint = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
     const el = ref.current;
-    if (!el) return;
-    if (notify) {
-      const { x, y, z } = view.current;
-      onChangeRef.current?.({ x, y, zoom: z });
-    }
-    if (animate) {
-      el.classList.add("animating");
-      window.clearTimeout(animTimer.current);
-      animTimer.current = window.setTimeout(() => el.classList.remove("animating"), BUTTON_ANIM_MS);
-    } else {
-      el.classList.remove("animating");
-    }
+    const world = el?.querySelector<HTMLElement>(":scope > .canvas-world");
+    if (!el || !world) return;
     const { x, y, z } = view.current;
-    el.style.setProperty("--pan-x", `${x}px`);
-    el.style.setProperty("--pan-y", `${y}px`);
-    el.style.setProperty("--zoom", String(z));
+    // Pixel inteiro da tela: em posição quebrada o texto ficaria borrado.
+    const dpr = window.devicePixelRatio || 1;
+    const px = Math.round(x * dpr) / dpr;
+    const py = Math.round(y * dpr) / dpr;
+    world.style.transform = `translate(${px}px, ${py}px)`;
+    el.style.backgroundPosition = `${px}px ${py}px`;
+    if (paintedZoom.current !== z) {
+      // Só quando muda: a variável é herdada por tudo dentro das janelas (recalcula os estilos).
+      paintedZoom.current = z;
+      el.style.setProperty("--zoom", String(z));
+      setZoom(z);
+    }
   }, []);
+
+  /** Aplica a visão no elemento; `notify` avisa quem salva (mudanças do usuário). */
+  const apply = useCallback(
+    (animate = false, notify = true) => {
+      const el = ref.current;
+      if (!el) return;
+      if (notify) {
+        const { x, y, z } = view.current;
+        onChangeRef.current?.({ x, y, zoom: z });
+      }
+      window.clearTimeout(animTimer.current);
+      if (animate || !notify) {
+        el.classList.toggle("animating", animate);
+        if (animate) animTimer.current = window.setTimeout(() => el.classList.remove("animating"), BUTTON_ANIM_MS);
+        paint();
+        return;
+      }
+      el.classList.remove("animating");
+      el.classList.add("moving");
+      setPortalsMoving(true);
+      window.clearTimeout(movingTimer.current);
+      movingTimer.current = window.setTimeout(() => {
+        el.classList.remove("moving");
+        setPortalsMoving(false);
+      }, MOVING_MS);
+      if (!frame.current) frame.current = requestAnimationFrame(paint);
+    },
+    [paint],
+  );
 
   /** Zoom mantendo fixo o ponto (px, py), em coordenadas relativas ao canvas. */
   const zoomAt = useCallback(
@@ -74,7 +111,6 @@ export function useCanvasPan(
       v.y = py - (py - v.y) * k;
       v.z = z;
       apply(animate);
-      setZoom(z);
     },
     [apply],
   );
@@ -107,7 +143,6 @@ export function useCanvasPan(
     (v: CanvasView) => {
       view.current = { x: v.x, y: v.y, z: clampZoom(v.zoom) };
       apply(false, false);
-      setZoom(view.current.z);
     },
     [apply],
   );
@@ -237,7 +272,16 @@ export function useCanvasPan(
     };
   }, [apply, zoomAt]);
 
-  useEffect(() => () => window.clearTimeout(animTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(animTimer.current);
+      window.clearTimeout(movingTimer.current);
+      setPortalsMoving(false);
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    },
+    [],
+  );
 
   // Arrastar o fundo vazio (`force`: move mesmo começando em cima de um nó, ex.: Espaço + clique).
   const onPointerDown = useCallback(
@@ -289,7 +333,6 @@ export function useCanvasPan(
       const z = clampZoom(Math.min(FIT_MAX_ZOOM, fit));
       view.current = { x: box.width / 2 - (r.x + r.w / 2) * z, y: box.height / 2 - (r.y + r.h / 2) * z, z };
       apply(true);
-      setZoom(z);
     },
     [apply],
   );
@@ -299,7 +342,6 @@ export function useCanvasPan(
     (v: CanvasView) => {
       view.current = { x: v.x, y: v.y, z: clampZoom(v.zoom) };
       apply(true);
-      setZoom(view.current.z);
     },
     [apply],
   );

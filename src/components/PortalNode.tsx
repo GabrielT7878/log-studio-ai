@@ -23,6 +23,7 @@ import {
   type PortalNodeData,
 } from "../lib/canvasNodes";
 import { dragPointer } from "../lib/dragPointer";
+import { forgetPortal, setPortalHidden } from "../lib/portalPause";
 
 interface Props {
   node: PortalNodeData;
@@ -32,6 +33,8 @@ interface Props {
   selected: boolean;
   /** Foca a barra de endereço ao montar (portal recém-criado). */
   autoFocus: boolean;
+  /** Atrás de outra janela em tela cheia ou da tela de tarefas. */
+  covered: boolean;
   onSelect: (id: string) => void;
   onChange: (id: string, patch: NodePatch) => void;
   /** Esta janela está em tela cheia. */
@@ -103,6 +106,7 @@ export function PortalNode({
   zoom,
   selected,
   autoFocus,
+  covered,
   onSelect,
   onChange,
   fullscreen = false,
@@ -124,6 +128,24 @@ export function PortalNode({
     return { stack: first ? [first] : [], index: first ? 0 : -1 };
   });
   const inputRef = useRef<HTMLInputElement>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const [onScreen, setOnScreen] = useState(true);
+
+  useEffect(() => {
+    if (!frame) return;
+    const observer = new IntersectionObserver((list) => setOnScreen(list[list.length - 1].isIntersecting));
+    observer.observe(frame);
+    return () => {
+      observer.disconnect();
+      forgetPortal(frame);
+    };
+  }, [frame]);
+
+  // Sem ninguém vendo, as animações da página param (e voltam de onde estavam).
+  const hidden = covered || !onScreen;
+  useEffect(() => {
+    if (frame) setPortalHidden(frame, hidden);
+  }, [frame, hidden]);
 
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
@@ -348,6 +370,8 @@ export function PortalNode({
           ) : !frameSrc ? null : (
             <iframe
               key={`${frameSrc}#${reloadKey}`}
+              ref={setFrame}
+              onLoad={(e) => setPortalHidden(e.currentTarget, hidden)}
               className="pt-frame"
               src={frameSrc}
               title={shown}

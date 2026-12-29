@@ -1882,9 +1882,6 @@ html.tree-dragging * {
 
 /* ---------- Canvas: arrastar (pan) ---------- */
 .canvas {
-  --pan-x: 0px;
-  --pan-y: 0px;
-  background-position: var(--pan-x) var(--pan-y);
   cursor: grab;
   touch-action: none;
 }
@@ -1893,11 +1890,16 @@ html.tree-dragging * {
   cursor: grabbing;
 }
 
-/* Camada que se move com o arraste (fica por baixo da interface) */
+/* Camada que se move com o arraste (fica por baixo da interface). A posição é o `transform`
+   que o useCanvasPan escreve no style. */
 .canvas-world {
   position: absolute;
   inset: 0;
-  transform: translate3d(var(--pan-x), var(--pan-y), 0);
+}
+
+/* Só durante o movimento: a camada vira imagem na GPU e as janelas não são redesenhadas */
+.canvas.moving .canvas-world,
+.canvas.panning .canvas-world {
   will-change: transform;
 }
 
@@ -1925,12 +1927,6 @@ html.tree-dragging * {
 .canvas {
   --zoom: 1;
   background-size: calc(24px * var(--zoom)) calc(24px * var(--zoom));
-}
-
-.canvas-world {
-  transform: translate3d(var(--pan-x), var(--pan-y), 0) scale(var(--zoom));
-  transform-origin: 0 0;
-  will-change: auto; /* sem cache de imagem: texto nítido em qualquer zoom */
 }
 
 /* Animação só para os botões −/+ e "100%" */
@@ -1986,16 +1982,12 @@ html.tree-dragging * {
 }
 
 /* ---------- Cards do canvas (terminais) ---------- */
-/* Posição/tamanho em coordenadas do mundo (--nx/--ny/--nw/--nh) convertidas
-   para a tela com a visão atual. Sem scale(): o xterm recebe o mouse certo. */
-.canvas-world {
-  transform: none;
-}
-
+/* Posição/tamanho em coordenadas do mundo (--nx/--ny/--nw/--nh) multiplicadas pelo zoom
+   (o arraste é o transform da camada). Sem scale(): o xterm recebe o mouse certo. */
 .canvas-node {
   position: absolute;
-  left: calc(var(--pan-x) + var(--nx) * var(--zoom) * 1px);
-  top: calc(var(--pan-y) + var(--ny) * var(--zoom) * 1px);
+  left: calc(var(--nx) * var(--zoom) * 1px);
+  top: calc(var(--ny) * var(--zoom) * 1px);
   width: calc(var(--nw) * var(--zoom) * 1px);
   height: calc(var(--nh) * var(--zoom) * 1px);
 }
@@ -3233,8 +3225,8 @@ html.tree-dragging * {
 .group-rect {
   position: absolute;
   z-index: 0;
-  left: calc(var(--pan-x) + var(--nx) * var(--zoom) * 1px - 14px);
-  top: calc(var(--pan-y) + var(--ny) * var(--zoom) * 1px - 14px);
+  left: calc(var(--nx) * var(--zoom) * 1px - 14px);
+  top: calc(var(--ny) * var(--zoom) * 1px - 14px);
   width: calc(var(--nw) * var(--zoom) * 1px + 28px);
   height: calc(var(--nh) * var(--zoom) * 1px + 28px);
   border: 1.5px dashed rgba(255, 255, 255, 0.28);
@@ -4233,17 +4225,18 @@ html.fb-dragging iframe,
 }
 
 .bd-preview-img {
+  position: relative;
   flex: 1;
   min-height: 0;
   width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.bd-preview-img svg {
+.bd-preview-img > canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  object-fit: contain;
 }
 
 .bd-empty {
@@ -4287,11 +4280,18 @@ html.fb-dragging iframe,
   --fs-top: 48;
 }
 
+/* A janela em tela cheia não acompanha a posição do canvas */
+.canvas.has-fullscreen .canvas-world {
+  transform: none !important;
+  transition: none !important;
+  will-change: auto;
+}
+
 /* A janela ocupa a área do canvas abaixo da faixa, em 100% de zoom. Sobrescreve as
    variáveis de posição/tamanho/zoom (mesmo as do style da própria janela). */
 .canvas-node.fullscreen {
-  --pan-x: 0px !important;
-  --pan-y: calc(var(--fs-top) * 1px) !important;
+  left: 0;
+  top: calc(var(--fs-top) * 1px);
   --zoom: 1 !important;
   --nx: 0 !important;
   --ny: 0 !important;
@@ -4386,8 +4386,8 @@ html.fb-dragging iframe,
 .agent-mark {
   position: absolute;
   z-index: 50;
-  left: calc(var(--pan-x) + var(--nx) * var(--zoom) * 1px - 6px);
-  top: calc(var(--pan-y) + var(--ny) * var(--zoom) * 1px - 6px);
+  left: calc(var(--nx) * var(--zoom) * 1px - 6px);
+  top: calc(var(--ny) * var(--zoom) * 1px - 6px);
   width: calc(var(--nw) * var(--zoom) * 1px + 12px);
   height: calc(var(--nh) * var(--zoom) * 1px + 12px);
   border: 2px solid #a78bfa;

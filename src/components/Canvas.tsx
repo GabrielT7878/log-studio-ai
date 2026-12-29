@@ -2423,6 +2423,7 @@ export function Canvas({
                 zoom={n.id === fsNode?.id || n.id === fsLeaving?.id ? 1 : pan.zoom}
                 selected={selection.ids.includes(n.id)}
                 autoFocus={n.id === focusNoteId}
+                covered={tasksOpen || (!!fsNode && n.id !== fsNode.id && n.id !== fsLeaving?.id)}
                 onSelect={selectNode}
                 fullscreen={n.id === fsNode?.id || n.id === fsLeaving?.id}
                 onToggleFullscreen={toggleFullscreen}

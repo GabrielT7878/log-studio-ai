@@ -12,7 +12,7 @@ import {
   convertToExcalidrawElements,
   Excalidraw,
   exportToBlob,
-  exportToSvg,
+  exportToCanvas,
   restoreElements,
 } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
@@ -154,7 +154,117 @@ function Editor({ sceneRef }: { sceneRef: SceneRef }) {
   );
 }
 
-/** Prévia: imagem (SVG) do desenho, ajustada à janela, + botão para editar em tela cheia. */
+const PREVIEW_MAX_PX = 3000; // maior lado da imagem da prévia
+const PREVIEW_OVERSAMPLE = 2; // imagem maior que a janela: ao reduzir, os traços finos não ficam falhados
+const PREVIEW_SETTLE_MS = 250; // espera o zoom/redimensionamento parar para refazer a imagem
+
+/**
+ * Tema escuro do Excalidraw, `invert(93%) hue-rotate(180deg)`, aplicado uma vez nos pixels:
+ * o WebKitGTK não tem `ctx.filter`, e o filtro em CSS seria refeito a cada movimento.
+ */
+function darken(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !canvas.width || !canvas.height) return;
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = image.data; // arredonda e limita a 0–255 sozinho
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const r = 237.15 - 0.86 * d[i];
+    const g = 237.15 - 0.86 * d[i + 1];
+    const b = 237.15 - 0.86 * d[i + 2];
+    d[i] = -0.574 * r + 1.43 * g + 0.144 * b;
+    d[i + 1] = 0.426 * r + 0.43 * g + 0.144 * b;
+    d[i + 2] = 0.426 * r + 1.43 * g - 0.856 * b;
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
+/** Imagens coladas são escurecidas antes: com o desenho todo, voltam a (quase) as cores delas. */
+async function darkenFiles(elements: readonly BoardElement[], files: Record<string, unknown>) {
+  const out = { ...files };
+  for (const id of new Set(elements.map((e) => e.fileId as string | undefined))) {
+    const file = id ? (files[id] as BinaryFileData | undefined) : undefined;
+    if (!id || !file || file.mimeType === "image/svg+xml") continue; // SVG: o Excalidraw também só inverte
+    try {
+      const img = new Image();
+      img.src = file.dataURL;
+      await img.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+      canvas.getContext("2d")?.drawImage(img, 0, 0);
+      darken(canvas);
+      out[id] = { ...file, mimeType: "image/png", dataURL: canvas.toDataURL("image/png") };
+    } catch (e) {
+      console.warn("Imagem do quadro:", e); // fica como está
+    }
+  }
+  return out;
+}
+
+/**
+ * Mostra o desenho em `host` como imagem (canvas). Um SVG na página seria redesenhado traço por
+ * traço a cada movimento do canvas. A imagem só é refeita quando a janela cresce ou cai para menos
+ * da metade do tamanho em que ela foi feita. Devolve a limpeza.
+ */
+function showPreview(host: HTMLElement, scene: BoardScene, elements: readonly BoardElement[]): () => void {
+  const dark = scene.theme === "dark";
+  let files: Promise<Record<string, unknown>> | undefined;
+  let alive = true;
+  let timer: number | undefined;
+  let size: { w: number; h: number } | null = null; // do desenho (conhecido no 1º)
+  let drawn = 0; // escala da imagem mostrada
+  let busy = false;
+
+  const scaleFor = (w: number, h: number) =>
+    Math.min(
+      Math.min(host.clientWidth / w, host.clientHeight / h) * (window.devicePixelRatio || 1) * PREVIEW_OVERSAMPLE,
+      PREVIEW_MAX_PX / Math.max(w, h),
+    );
+
+  const draw = async () => {
+    if (!alive || busy || !host.clientWidth || !host.clientHeight) return;
+    if (size) {
+      const scale = scaleFor(size.w, size.h);
+      if (scale <= drawn && scale >= drawn / 2) return;
+    }
+    busy = true;
+    try {
+      files ??= dark ? darkenFiles(elements, scene.files) : Promise.resolve(scene.files);
+      let scale = 1;
+      const canvas: HTMLCanvasElement = await exportToCanvas({
+        elements: elements as unknown as Elements,
+        files: (await files) as unknown as BinaryFiles,
+        appState: { exportBackground: false, exportWithDarkMode: false, viewBackgroundColor: scene.viewBackgroundColor },
+        exportPadding: 16,
+        getDimensions: (w: number, h: number) => {
+          size = { w, h };
+          scale = scaleFor(w, h);
+          return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)), scale };
+        },
+      });
+      if (dark) darken(canvas);
+      drawn = scale;
+      if (alive) host.replaceChildren(canvas);
+    } catch (e) {
+      console.warn("Prévia do quadro:", e);
+    } finally {
+      busy = false;
+    }
+  };
+  // Chama também logo ao começar a observar; a 1ª imagem não espera.
+  const observer = new ResizeObserver(() => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void draw(), PREVIEW_SETTLE_MS);
+  });
+
+  void draw().then(() => alive && observer.observe(host));
+  return () => {
+    alive = false;
+    window.clearTimeout(timer);
+    observer.disconnect();
+  };
+}
+
+/** Prévia: imagem do desenho, ajustada à janela, + botão para editar em tela cheia. */
 function Preview({ sceneRef, onEdit }: { sceneRef: SceneRef; onEdit: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [scene, setLocal] = useState<BoardScene>(() => cachedScene(sceneRef) ?? emptyScene());
@@ -166,27 +276,9 @@ function Preview({ sceneRef, onEdit }: { sceneRef: SceneRef; onEdit: () => void 
   useEffect(() => subscribeScene(sceneRef, setLocal), [sceneRef]);
 
   useEffect(() => {
-    if (elements.length === 0) return;
-    let alive = true;
-    exportToSvg({
-      elements: elements as unknown as Elements,
-      files: scene.files as unknown as BinaryFiles,
-      appState: { exportBackground: false, exportWithDarkMode: dark, viewBackgroundColor: scene.viewBackgroundColor },
-      exportPadding: 16,
-    })
-      // (os tipos do exportToSvg não resolvem fora do monorepo do Excalidraw: anotados aqui)
-      .then((svg: SVGSVGElement) => {
-        if (!alive || !ref.current) return;
-        // Sem tamanho fixo: o CSS ajusta à janela mantendo a proporção.
-        svg.removeAttribute("width");
-        svg.removeAttribute("height");
-        ref.current.replaceChildren(svg);
-      })
-      .catch((e: unknown) => console.warn("Prévia do quadro:", e));
-    return () => {
-      alive = false;
-    };
-  }, [scene, elements, dark]);
+    if (elements.length === 0 || !ref.current) return;
+    return showPreview(ref.current, scene, elements);
+  }, [scene, elements]);
 
   return (
     <div className={`bd-preview${dark ? "" : " light"}`} style={dark ? undefined : { background }}>

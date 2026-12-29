@@ -254,8 +254,118 @@ describe("Linux", { concurrency: 1 }, () => {
     await app.clickOn('[data-testid="toggle-dark-mode"]');
     await app.until("tema escuro", isDark);
     await app.clickOn(".bd-fs-btn");
-    await app.until("prévia escura", () => app.box(".bd-preview:not(.light) svg"));
+    await app.until("prévia escura", () => app.box(".bd-preview:not(.light) .bd-preview-img canvas"));
+    // Traço (#1e1e1e) invertido: a prévia tem pixels claros.
+    const light = await app.js(`() => {
+      const c = document.querySelector(".bd-preview-img canvas");
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.min(d[i], d[i + 1], d[i + 2]) > 180) n++;
+      return n;
+    }`);
+    assert.ok(light > 100, `pixels claros na prévia: ${light}`);
     await app.clickOn(".bd-fs-btn");
     await app.until("editor ainda escuro", isDark);
+  });
+
+  appTest("roda move e dá zoom nas janelas; em tela cheia elas não saem do lugar", async (app) => {
+    await app.newProject("Mover");
+    await app.useTool("Nota");
+    await app.until("nota", () => app.box(".note-node"));
+    await sleep(300);
+    const wheel = (init) =>
+      app.js(
+        `(init) => {
+          const el = document.querySelector(".canvas");
+          const r = el.getBoundingClientRect();
+          // Vários eventos no mesmo quadro: todos contam.
+          for (let i = 0; i < 4; i++)
+            el.dispatchEvent(new WheelEvent("wheel", { clientX: r.x, clientY: r.y, bubbles: true, cancelable: true, ...init }));
+        }`,
+        init,
+      );
+    const near = (a, b) => Math.abs(a - b) <= 1;
+    const start = await app.box(".note-node");
+    const canvas = await app.box(".canvas");
+
+    await wheel({ deltaX: -20, deltaY: -10 });
+    await app.until("nota deslocada", async () => {
+      const b = await app.box(".note-node");
+      return near(b.x, start.x + 80) && near(b.y, start.y + 40) && near(b.w, start.w);
+    }, 3_000);
+
+    // Zoom com o cursor no canto do canvas: posição e tamanho crescem juntos.
+    await wheel({ deltaY: -50, ctrlKey: true });
+    const k = Math.exp(200 * 0.0015);
+    await app.until("nota ampliada", async () => {
+      const b = await app.box(".note-node");
+      return near(b.w, start.w * k) && near(b.x - canvas.x, (start.x + 80 - canvas.x) * k) && near(b.y - canvas.y, (start.y + 40 - canvas.y) * k);
+    }, 3_000);
+
+    const before = await app.box(".note-node");
+    await app.clickOn(".note-fs-btn");
+    await app.until("tela cheia", async () => {
+      const b = await app.box(".note-node.fullscreen");
+      return b && near(b.x, canvas.x) && near(b.y, canvas.y + 48) && near(b.w, canvas.w) && near(b.h, canvas.h - 48);
+    }, 3_000);
+    await app.clickOn(".note-fs-btn");
+    await app.until("de volta ao lugar", async () => {
+      const b = await app.box(".note-node:not(.fullscreen)");
+      return b && near(b.x, before.x) && near(b.y, before.y) && near(b.w, before.w);
+    }, 3_000);
+  });
+
+  appTest("animação do Portal pausa fora da tela, no movimento e atrás da tela cheia, sem recarregar", async (app) => {
+    await app.newProject("Pausa");
+    const space = readdirSync(app.root).find((n) => statSync(join(app.root, n)).isDirectory());
+    const file = join(app.root, space, "Pausa", "anima.html");
+    writeFileSync(file, `<script>let n = 0; const id = Math.random();
+      const loop = () => { parent.postMessage({ quadro: ++n, id }, "*"); requestAnimationFrame(loop); }; loop();</script>`);
+    await app.js(`() => { window.__f = { quadro: 0 }; addEventListener("message", (e) => { if (e.data?.quadro) window.__f = e.data; }); }`);
+    await app.useTool("Portal");
+    await app.type(file + KEY.enter);
+    const frames = () => app.js("() => window.__f");
+    /** Quadros da página em 500 ms. */
+    const rate = async () => {
+      const a = await frames();
+      await sleep(500);
+      return (await frames()).quadro - a.quadro;
+    };
+    await app.until("animação", async () => (await rate()) > 3);
+    const { id } = await frames();
+    const wheel = (deltaY) =>
+      app.js(`(deltaY) => { document.querySelector(".canvas").dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true })); }`, deltaY);
+
+    await wheel(5000);
+    await sleep(600); // passou o movimento: o que segura agora é estar fora da tela
+    assert.ok((await rate()) <= 1, "fora da tela, para");
+    await wheel(-5000);
+    await app.until("volta a animar", async () => (await rate()) > 3);
+
+    // Movimento contínuo com o Portal à vista.
+    await app.js(`() => { let d = 1; window.__m = setInterval(() => document.querySelector(".canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: (d = -d) * 4, bubbles: true, cancelable: true })), 30); }`);
+    await sleep(300);
+    const during = await rate();
+    await app.js("() => clearInterval(window.__m)");
+    assert.ok(during <= 1, `no movimento, para: ${during}`);
+    await app.until("anima depois do movimento", async () => (await rate()) > 3);
+
+    // Tela cheia do próprio Portal: segue animando.
+    await app.clickOn('.portal-node [title^="Tela cheia"]');
+    await app.until("tela cheia", () => app.box(".portal-node.fullscreen"));
+    assert.ok((await rate()) > 3, "em tela cheia, anima");
+    await app.clickOn('.portal-node [title^="Sair da tela cheia"]');
+
+    // Outra janela em tela cheia por cima.
+    await app.js(`() => { document.querySelector(".canvas").dispatchEvent(new WheelEvent("wheel", { deltaX: -500, bubbles: true, cancelable: true })); }`);
+    await sleep(500);
+    await app.useTool("Nota");
+    await app.clickOn(".note-fs-btn");
+    await app.until("nota em tela cheia", () => app.box(".note-node.fullscreen"));
+    await sleep(300);
+    assert.ok((await rate()) <= 1, "atrás da tela cheia, para");
+    await app.clickOn(".note-fs-btn");
+    await app.until("anima de novo", async () => (await rate()) > 3);
+    assert.equal((await frames()).id, id, "a página não recarregou");
   });
 });
